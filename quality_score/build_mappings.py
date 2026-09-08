@@ -348,7 +348,8 @@ def main() -> None:
            ["کد"])
     print(f"کدهای کالای بدون گروه‌بندی: {len(missing_codes)}")
 
-    perf = perf.merge(groups[["کد", "نام محصول", "خانواده محصول", "برنچ"]],
+    perf = perf.merge(groups[["کد", "نام محصول", "خانواده محصول",
+                              "گروه محصول نهایی", "برنچ"]],
                       on="کد", how="left")
 
     # --- ۱) نگاشت زیرعملیات -> زیرعملیات یونیک شده ---------------------------
@@ -371,48 +372,69 @@ def main() -> None:
     upsert(CONFIG / "negasht_zir_amaliat.csv", zir_df, ["زیر عملیات", "کد کالا"])
     print(f"نگاشت زیرعملیات: {len(zir_df)} ردیف")
 
-    # --- ۲) نگاشت ضریب ------------------------------------------------------
-    coef_by_prod = coef.groupby("محصول")["فرآیند"].apply(list).to_dict()
-    all_procs = sorted(coef["فرآیند"].unique())
-    pairs = (perf.groupby(["نام محصول", "زیر عملیات"])["مقدار سالم"]
-             .agg(["sum", "size"]).reset_index()
+    # --- ۲) نگاشت ضریب (محصول -> خانواده -> پیش‌فرض ۱) -----------------------
+    # کلیدهای فایل ضریب (با نام‌های جایگزین)
+    coef_prod, coef_fam = C.coef_maps(coef)
+
+    pairs = (perf.groupby(["نام محصول", "زیر عملیات", "گروه محصول نهایی", "خانواده محصول"])
+             ["مقدار سالم"].agg(["sum", "size"]).reset_index()
              .rename(columns={"sum": "مقدار تولید", "size": "تعداد ردیف"}))
     pairs = pairs.sort_values("مقدار تولید", ascending=False)
+
     out = []
     for _, r in pairs.iterrows():
         prod = r["نام محصول"] if isinstance(r["نام محصول"], str) else ""
+        fam_final = r["گروه محصول نهایی"] if isinstance(r["گروه محصول نهایی"], str) else ""
+        fam_kind = r["خانواده محصول"] if isinstance(r["خانواده محصول"], str) else ""
         zir = r["زیر عملیات"]
-        cands = coef_by_prod.get(prod, [])
-        if cands:
-            method = "هم‌محصول"
-            proc, score, kind, others = suggest_process(zir, cands)
+        zir_n = C.norm(zir)
+        prod_n = C.norm(prod)
+        level, value, note = "پیش‌فرض ۱", 1.0, "در فایل ضریب نیست"
+
+        v, how = C.find_coef(coef_prod, prod_n, zir)
+        if v is not None:
+            level, value = "محصول", float(v)
+            note = f"محصول + زیرعملیات ({how})"
         else:
-            # محصول اصلاً در فایل ضریب نیست => حدس نمی‌زنیم
-            method = "محصول در فایل ضریب نیست"
-            proc, score, kind, others = "", 0.0, "بدون نامزد", ""
-        coef_val = ""
-        if proc:
-            hit = coef[(coef["محصول"] == prod) & (coef["فرآیند"] == proc)]
-            if hit.empty:
-                hit = coef[coef["فرآیند"] == proc]
-            if not hit.empty:
-                coef_val = float(hit.iloc[0]["ضریب"])
-        used = coef_val if (kind == "تطبیق دقیق" or score >= 0.6) else ""
+            for fam_name, fam_label in ((fam_final, fam_final), (fam_kind, fam_kind)):
+                if not fam_name:
+                    continue
+                v, how = C.find_coef(coef_fam, C.norm(fam_name), zir)
+                if v is not None:
+                    level, value = "خانواده", float(v)
+                    note = f"خانواده «{fam_name}» + زیرعملیات ({how})"
+                    break
+
+        # پیشنهاد دستی کاربر همیشه مقدم است (در ستون «ضریب مصرفی»)
         out.append({
             "محصول": prod,
             "زیر عملیات": zir,
-            "فرآیند پیشنهادی": proc,
-            "ضریب پیشنهادی": coef_val,
-            "ضریب مصرفی": used,          # خالی یعنی ۱ (بدون تعدیل)
-            "اطمینان": score,
-            "روش": f"{kind}/{method}",
-            "نامزدهای دیگر": others,
+            "خانواده محصول": fam_kind,
+            "گروه محصول نهایی": fam_final,
+            "سطح تطابق": level,
+            "ضریب از فایل": value,
+            "ضریب مصرفی": "",     # خالی = همان «ضریب از فایل»
+            "توضیح": note,
             "مقدار تولید": float(r["مقدار تولید"]),
             "تعداد ردیف": int(r["تعداد ردیف"]),
         })
     coef_df = pd.DataFrame(out)
-    upsert(CONFIG / "negasht_zarib.csv", coef_df, ["محصول", "زیر عملیات"])
-    print(f"نگاشت ضریب: {len(coef_df)} ردیف")
+    # حفظ اصلاحات دستی قبلی
+    path = CONFIG / "negasht_zarib.csv"
+    if path.exists():
+        old = pd.read_csv(path, dtype=str).fillna("")
+        manual = old[old["ضریب مصرفی"].str.strip() != ""]
+        if not manual.empty:
+            coef_df = coef_df.merge(manual[["محصول", "زیر عملیات", "ضریب مصرفی"]],
+                                    on=["محصول", "زیر عملیات"], how="left",
+                                    suffixes=("", "_دستی"))
+            coef_df["ضریب مصرفی"] = coef_df["ضریب مصرفی_دستی"].fillna("")
+            coef_df = coef_df.drop(columns=["ضریب مصرفی_دستی"])
+    coef_df.to_csv(path, index=False, encoding="utf-8-sig")
+    matched = (coef_df["سطح تطابق"] != "پیش‌فرض ۱").sum()
+    print(f"نگاشت ضریب: {len(coef_df)} ردیف | با ضریب واقعی: {matched} "
+          f"(محصول: {(coef_df['سطح تطابق'] == 'محصول').sum()}, "
+          f"خانواده: {(coef_df['سطح تطابق'] == 'خانواده').sum()})")
 
     # --- ۳) نگاشت زیرعملیات یونیک شده -> جدول PPM ----------------------------
     yunik = sorted(set(zir_df["زیر عملیات یونیک شده"].dropna()))

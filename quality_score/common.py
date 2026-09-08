@@ -19,6 +19,7 @@ DATA_FILES = {
     "coef": "ضریب ایستگاه های تولیدی.xlsx",      # ضریب ایستگاه (PFMEA)
     "zir": "زیر عملیات یونیک شده.xlsx",          # زیرعملیات -> زیرعملیات یونیک شده
     "ppm": "PPM.xlsx",                           # جدول امتیازدهی PPM
+    "insp": "اسامی بازرس.xlsx",         # نام اپراتور -> خط و فرآیند (برای بازرس)
 }
 
 _AR_TO_FA = str.maketrans({"ي": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه", "ۆ": "و"})
@@ -148,18 +149,129 @@ def load_zir_map(path: Path) -> pd.DataFrame:
 # ضریب ایستگاه‌های تولیدی
 # ---------------------------------------------------------------------------
 def load_coefficients(path: Path) -> pd.DataFrame:
+    """خواندن فایل ضریب ایستگاه‌های تولیدی.
+
+    ساختار جدید فایل:
+      نام محصولات | زیر عملیات | نام فرآیند کنترلی /تولیدی | ضریب | خانواده محصول
+
+    ستون «زیر عملیات» ممکن است چند نام را با «،» جدا کرده باشد
+    (مثلاً «مونتاژ عقربه ها،مونتاژ عقربه ها و تست LCD»)؛ همه باز می‌شوند.
+    """
     raw = pd.read_excel(path)
-    raw = raw.rename(columns={raw.columns[1]: "نام محصولات",
-                              raw.columns[2]: "نام فرآیند کنترلی /تولیدی",
-                              raw.columns[3]: "ضریب"})
-    raw = raw[["نام محصولات", "نام فرآیند کنترلی /تولیدی", "ضریب"]].copy()
-    raw["محصول"] = raw["نام محصولات"].map(norm)
-    raw["فرآیند"] = raw["نام فرآیند کنترلی /تولیدی"].map(norm)
-    raw = raw[raw["محصول"].notna() & raw["فرآیند"].notna() & raw["ضریب"].notna()]
-    raw["ضریب"] = pd.to_numeric(raw["ضریب"], errors="coerce")
-    raw = raw[raw["ضریب"].notna()]
-    raw = raw.drop_duplicates(["محصول", "فرآیند"], keep="first").reset_index(drop=True)
-    return raw[["محصول", "فرآیند", "ضریب"]]
+    cols = {str(c).strip(): c for c in raw.columns}
+    def col(*names):
+        for n in names:
+            if n in cols:
+                return cols[n]
+        return None
+    c_prod = col("نام محصولات")
+    c_zir = col("زیر عملیات")
+    c_proc = col("نام فرآیند کنترلی /تولیدی")
+    c_coef = col("ضریب")
+    c_fam = col("خانواده محصول")
+
+    rows = []
+    for _, r in raw.iterrows():
+        coef = pd.to_numeric(r.get(c_coef), errors="coerce") if c_coef else None
+        if coef is None or pd.isna(coef):
+            continue
+        prod = norm(r.get(c_prod))
+        fam = norm(r.get(c_fam)) if c_fam else None
+        proc = norm(r.get(c_proc)) if c_proc else None
+        zirs = str(r.get(c_zir) or "")
+        # جداکننده‌ها: ویرگول فارسی/انگلیسی، خط تیره، اسلش، پایپ
+        parts = [z for z in re.split(r"[،,/|]", zirs) if norm(z)]
+        for z in parts:
+            rows.append({"محصول": prod, "خانواده": fam, "زیر عملیات": norm(z),
+                         "فرآیند": proc, "ضریب": float(coef)})
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+    # در صورت تکرار، بزرگ‌ترین ضریب نگه داشته می‌شود (محافظه‌کارانه به نفع تولید)
+    out = (out.sort_values("ضریب", ascending=False)
+              .drop_duplicates(["محصول", "زیر عملیات"], keep="first")
+              .sort_values(["محصول", "زیر عملیات"])
+              .reset_index(drop=True))
+    return out
+
+
+def zir_alternatives(text) -> List[str]:
+    """نام‌های جایگزین یک زیرعملیات.
+
+    فایل ضریب گاهی چند نام را با «،» کنار هم نوشته
+    (مثلاً «مونتاژLCD و صفحه دایال،مونتاژLCD و صفحهDIAL»).
+    خودِ رشته‌ی کامل همیشه اولین کلید است تا نام‌های مرکب
+    (مثل «مونتاژ اهرم رابر،برد در PCB CASE») نشکنند.
+    """
+    if text is None:
+        return []
+    base = norm(text)
+    if not base:
+        return []
+    out = [base]
+    for part in re.split(r"[،,;؛|]", str(text)):
+        p = norm(part)
+        if p and p != base:
+            out.append(p)
+    return out
+
+
+def coef_maps(coef: pd.DataFrame) -> Tuple[Dict, Dict]:
+    """دو نگاشت برای جست‌وجوی ضریب:
+      by_prod: (محصول، زیرعملیات) -> ضریب
+      by_fam : (خانواده، زیرعملیات) -> ضریب
+    """
+    by_prod: Dict = {}
+    by_fam: Dict = {}
+
+    def put(mp, key, value):
+        mp[key] = max(mp.get(key, 0.0), float(value))
+
+    for _, r in coef.iterrows():
+        for alt in zir_alternatives(r.get("زیر عملیات")):
+            if r.get("محصول"):
+                put(by_prod, (r["محصول"], alt), r["ضریب"])
+            if r.get("خانواده"):
+                put(by_fam, (r["خانواده"], alt), r["ضریب"])
+    return by_prod, by_fam
+
+
+def find_coef(mp: Dict, key: str, zir: str) -> Tuple[float | None, str]:
+    """جست‌وجوی ضریب: ابتدا تطبیق دقیق، بعد تطبیق زیررشته‌ای.
+
+    خروجی: (ضریب یا None، روش)
+    """
+    z = norm(zir)
+    if not key or not z:
+        return None, ""
+    if (key, z) in mp:
+        return mp[(key, z)], "دقیق"
+    best_val, best_len = None, 0
+    for (k, alt), val in mp.items():
+        if k != key or len(alt) < 5:
+            continue
+        if z in alt or alt in z:
+            if len(alt) > best_len:
+                best_val, best_len = val, len(alt)
+    if best_val is not None:
+        return best_val, "زیررشته‌ای"
+    return None, ""
+
+
+def load_inspectors(path: Path) -> pd.DataFrame:
+    """خواندن فایل «اسامی بازرس»: نام اپراتور -> خط و فرآیند."""
+    df = pd.read_excel(path)
+    cols = {str(c).strip(): c for c in df.columns}
+    c_name = cols.get("نام اپراتور")
+    c_line = cols.get("خط")
+    c_proc = cols.get("فرآیند")
+    out = pd.DataFrame({
+        "نام": df[c_name].map(norm) if c_name else None,
+        "خط بازرس": df[c_line].map(norm) if c_line else None,
+        "فرآیند بازرس": df[c_proc].map(norm) if c_proc else None,
+    })
+    out = out[out["نام"].notna()].drop_duplicates("نام", keep="first").reset_index(drop=True)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +441,7 @@ def load_quality(path: Path) -> pd.DataFrame:
     df["تعداد عیب مربوطه"] = pd.to_numeric(df["تعداد عیب مربوطه"], errors="coerce")
     df["تعداد عیب"] = pd.to_numeric(df["تعداد عیب"], errors="coerce")
     df = df.copy()
-    df["تعداد خطا"] = df["تعداد عیب مربوطه"].fillna(df["تعداد عیب"]).fillna(1.0)
+    # فقط «تعداد عیب مربوطه» مبنای محاسبه است؛ اگر خالی باشد صفر در نظر گرفته می‌شود
+    df["تعداد خطا"] = pd.to_numeric(df["تعداد عیب مربوطه"], errors="coerce").fillna(0.0)
     df.insert(0, "ردیف", range(1, len(df) + 1))
     return df

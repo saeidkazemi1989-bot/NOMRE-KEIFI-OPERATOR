@@ -78,9 +78,12 @@ def load_config() -> dict:
 # مرحله ۱: آماده‌سازی تولید
 # ---------------------------------------------------------------------------
 def prepare_production(perf: pd.DataFrame, groups: pd.DataFrame,
-                       cfg: dict) -> pd.DataFrame:
+                       cfg: dict, coef: "pd.DataFrame | None" = None) -> pd.DataFrame:
     df = perf.merge(groups[["کد", "نام محصول", "خانواده محصول", "گروه محصول نهایی", "برنچ"]],
                     on="کد", how="left")
+    for c in ("خانواده محصول", "گروه محصول نهایی", "برنچ"):
+        if c not in df.columns:
+            df[c] = ""
 
     # تکمیل محصولات حل‌نشده از فایل نگاشت دستی
     manual = cfg["mahsul"]
@@ -98,13 +101,51 @@ def prepare_production(perf: pd.DataFrame, groups: pd.DataFrame,
     key_name = {(r["زیر عملیات"]): r["زیر عملیات یونیک شده"] for _, r in zmap.iterrows()}
     df["زیر عملیات یونیک شده"] = df["زیر عملیات"].map(key_name).fillna(df["زیر عملیات"])
 
-    # ضریب
-    zkey = {(r["محصول"], r["زیر عملیات"]): r["ضریب مصرفی"] for _, r in cfg["zarib"].iterrows()}
-    df["ضریب"] = [float(zkey.get((p, z)) or 1) if str(zkey.get((p, z), "")).strip() != ""
-                  else 1.0 for p, z in zip(df["نام محصول"], df["زیر عملیات"])]
-    df["ضریب"] = pd.to_numeric(df["ضریب"], errors="coerce").fillna(1.0)
+    # --- ضریب: دستی -> (محصول، زیرعملیات) -> (خانواده، زیرعملیات) -> پیش‌فرض ۱ ---
+    resolve = build_coef_resolver(cfg, coef)
+    res = [resolve(p, ff, fk, z) for p, ff, fk, z in
+           zip(df["نام محصول"], df.get("گروه محصول نهایی", ""),
+               df.get("خانواده محصول", ""), df["زیر عملیات"])]
+    df["ضریب"] = [r[0] for r in res]
+    df["منبع ضریب"] = [r[1] for r in res]
+    df["ضریب از فایل"] = [r[1] != "پیش‌فرض ۱" for r in res]
     df["تولید همسنگ"] = df["مقدار سالم"] * df["ضریب"]
     return df
+
+
+def build_coef_resolver(cfg: dict, coef: "pd.DataFrame | None" = None):
+    """تابعی برای تعیین ضریب هر ردیف تولید.
+
+    ترتیب: اصلاح دستی کاربر <- تطبیق (محصول، زیرعملیات) <- تطبیق
+    (خانواده محصول، زیرعملیات) <- پیش‌فرض ۱
+    """
+    if coef is None:
+        coef = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
+    manual = {}
+    for _, r in cfg["zarib"].iterrows():
+        v = str(r.get("ضریب مصرفی", "")).strip()
+        if v:
+            try:
+                manual[(C.norm(r["محصول"]), C.norm(r["زیر عملیات"]))] = float(v)
+            except ValueError:
+                pass
+    by_prod, by_fam = C.coef_maps(coef) if not coef.empty else ({}, {})
+
+    def resolve(product, fam_final, fam_kind, zir):
+        k = (C.norm(product), C.norm(zir))
+        if k in manual:
+            return manual[k], "اصلاح دستی"
+        v, how = C.find_coef(by_prod, C.norm(product), zir)
+        if v is not None:
+            return float(v), f"محصول ({how})"
+        for fam in (fam_final, fam_kind):
+            if isinstance(fam, str) and fam.strip():
+                v, how = C.find_coef(by_fam, C.norm(fam), zir)
+                if v is not None:
+                    return float(v), f"خانواده ({how})"
+        return 1.0, "پیش‌فرض ۱"
+
+    return resolve
 
 
 # ---------------------------------------------------------------------------
@@ -130,12 +171,14 @@ def ppm_group_for(yunik: str, family: str, lookup: dict) -> str | None:
 # ---------------------------------------------------------------------------
 # مرحله ۳: انتساب خطا به زیرعملیات
 # ---------------------------------------------------------------------------
-def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
+                   insp: "pd.DataFrame | None" = None) -> pd.DataFrame:
     d = qual[(qual["عامل مسبب"] == "اپراتور") & qual["اپراتور"].notna()].copy()
     # ستون «نام محصول» خود گزارش کیفیت را نگه می‌داریم و از گروه‌بندی استفاده می‌کنیم
     if "نام محصول" in d.columns:
         d = d.rename(columns={"نام محصول": "نام محصول (گزارش کیفیت)"})
-    d = d.merge(groups[["کد", "نام محصول", "خانواده محصول"]], on="کد", how="left")
+    d = d.merge(groups[["کد", "نام محصول", "خانواده محصول",
+                        "گروه محصول نهایی", "برنچ"]], on="کد", how="left")
     manual = cfg["mahsul"]
     manual = manual[manual["نام محصول"].str.strip() != ""]
     if not manual.empty:
@@ -143,6 +186,28 @@ def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict) -> pd.D
         d["نام محصول"] = d["نام محصول"].fillna(d["کد"].map(mmap))
     d["نام محصول"] = d["نام محصول"].fillna("نامشخص")
     d["خانواده محصول"] = d["خانواده محصول"].fillna("")
+    d["گروه محصول نهایی"] = d.get("گروه محصول نهایی", "").fillna("")
+    d["برنچ"] = d.get("برنچ", "").fillna("")
+
+    # خط و فرآیند از فایل اسامی بازرس:
+    #   ۱) اگر نامی در ستون «بازرس مسبب ایراد» هست، خط/فرآیند همان بازرس
+    #   ۲) وگرنه اگر خودِ اپراتورِ مسبب در فایل اسامی بازرس هست، خط/فرآیند خودش
+    d["خط (از فایل بازرس)"] = ""
+    d["فرآیند (از فایل بازرس)"] = ""
+    d["منبع تشخیص خط"] = ""
+    if insp is not None and not insp.empty:
+        insp_map = insp.set_index("نام")
+        line_b = d["بازرس"].map(insp_map["خط بازرس"]).fillna("")
+        proc_b = d["بازرس"].map(insp_map["فرآیند بازرس"]).fillna("")
+        line_o = d["اپراتور"].map(insp_map["خط بازرس"]).fillna("")
+        proc_o = d["اپراتور"].map(insp_map["فرآیند بازرس"]).fillna("")
+        d["خط (از فایل بازرس)"] = line_b.where(line_b.astype(str).str.strip() != "", line_o)
+        d["فرآیند (از فایل بازرس)"] = proc_b.where(proc_b.astype(str).str.strip() != "", proc_o)
+        d["منبع تشخیص خط"] = np.where(line_b.astype(str).str.strip() != "", "ستون بازرس",
+                                      np.where(line_o.astype(str).str.strip() != "",
+                                               "نام اپراتور در فایل بازرس", "نامشخص"))
+        d["خط (از فایل بازرس)"] = d["خط (از فایل بازرس)"].replace("", "نامشخص")
+        d["فرآیند (از فایل بازرس)"] = d["فرآیند (از فایل بازرس)"].replace("", "نامشخص")
 
     rules = cfg["khata"].copy()
     rules["اولویت"] = pd.to_numeric(rules["اولویت"], errors="coerce").fillna(999)
@@ -165,6 +230,18 @@ def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict) -> pd.D
     d["زیر عملیات هدف"] = targets[0]
     d["روش انتساب"] = targets[1]
     return d
+
+
+# تبدیل «فرآیند» فایل اسامی بازرس به زیرعملیات یونیک‌شده
+INSPECTOR_PROC = {
+    "تکمیل کاری": ["تکمیل کاری"],
+    "قطعه گذاری و شارژ دستی": ["قطعه گذاری و شارژ دستی", "قطعه گذاری و لحیم کاری دستی"],
+    "SMD": ["قطعه گذاری ماشینی"],
+    "AOI": ["کنترل چشمی", "ICT"],
+    "کنترل چشمی": ["کنترل چشمی"],
+    "سرشیفت": [],
+    "نفر کمکی": [],
+}
 
 
 def load_aliases(cfg: dict) -> dict:
@@ -216,6 +293,18 @@ def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
                 if cand_month and alt in cand_month:
                     chosen, method = alt, method + f" -> جایگزین ({alt}) از کل ماه"
                     break
+        # راهنمایی از فایل اسامی بازرس: خط/فرآیندی که عیب در آن رخ داده
+        if chosen is None:
+            hint = INSPECTOR_PROC.get(str(r.get("فرآیند (از فایل بازرس)") or "").strip(), [])
+            for alt in hint:
+                if cand_prod and alt in cand_prod:
+                    chosen = alt
+                    method += f" -> خط/فرآیند فایل بازرس ({alt})"
+                    break
+                if cand_month and alt in cand_month:
+                    chosen = alt
+                    method += f" -> خط/فرآیند فایل بازرس ({alt}) از کل ماه"
+                    break
         if chosen is None and cand_prod:
             chosen = max(cand_prod, key=cand_prod.get)
             method += " -> ایستگاه غالب همان محصول"
@@ -231,6 +320,17 @@ def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
     d["زیر عملیات"] = assigned
     d["روش انتساب"] = methods
     d["انطباق مستقیم با قاعده"] = np.where(fallback_flag, "خیر", "بله")
+    # اعتبارسنجی: آیا زیرعملیات انتخاب‌شده با خط/فرآیند فایل اسامی بازرس هم‌خوان است؟
+    checks = []
+    for _, r in d.iterrows():
+        hint = INSPECTOR_PROC.get(str(r.get("فرآیند (از فایل بازرس)") or "").strip(), [])
+        if not hint:
+            checks.append("نامشخص")
+        elif r["زیر عملیات"] in hint:
+            checks.append("بله")
+        else:
+            checks.append("خیر")
+    d["تطابق با خط بازرس"] = checks
     return d
 
 
@@ -304,6 +404,7 @@ def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
 
     cols = ["ردیف", "ماه", "کد پرسنلی", "نام اپراتور", "سطح", "زیرعملیات",
             "محصول / خانواده", "خطوط / ایستگاه‌ها", "تولید سالم", "ضریب (وزنی)",
+            "جزئیات ضرایب (ضریب×تعداد)", "درصد تولید با ضریب واقعی",
             "تولید همسنگ", "تعداد خطا", "تعداد رخداد خطا", "PPM",
             "گروه جدول PPM", "امتیاز PPM (از ۵۰)", "درصد امتیاز PPM",
             "امتیاز الزامات کیفی (مفروض)", "نمره نهایی (از ۱۰۰)",
@@ -355,6 +456,8 @@ def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
                     "محصول / خانواده": r["محصول / خانواده"],
                     "خطوط / ایستگاه‌ها": r["خطوط / ایستگاه‌ها"],
                     "تولید سالم": r["تولید سالم"], "ضریب (وزنی)": r["ضریب (وزنی)"],
+                    "جزئیات ضرایب (ضریب×تعداد)": r.get("جزئیات ضرایب (ضریب×تعداد)"),
+                    "درصد تولید با ضریب واقعی": r.get("درصد تولید با ضریب واقعی"),
                     "تولید همسنگ": r["تولید همسنگ"], "تعداد خطا": r["تعداد خطا"],
                     "تعداد رخداد خطا": r["تعداد رخداد خطا"], "PPM": r["PPM"],
                     "گروه جدول PPM": r["گروه جدول PPM"],
@@ -450,6 +553,28 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
                  .reset_index().rename(columns={"خانواده محصول": "خانواده محصول"}))
     detail = detail.merge(fam_month, on=["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], how="left")
     detail["خانواده محصول"] = detail["خانواده محصول"].fillna(detail["خانواده_غالب"]).fillna("نامشخص")
+
+    # ریزِ ضرایبِ به‌کاررفته در هر ردیف (چرا ضریب میانگین اعشاری می‌شود)
+    keys = ["ماه", "کد پرسنلی", "نام پرسنل", "زیر عملیات یونیک شده"]
+
+    def coef_break(d):
+        b = d.groupby("ضریب")["مقدار سالم"].sum().sort_values(ascending=False)
+        return " | ".join(
+            f"{int(k) if float(k).is_integer() else round(k, 2)}×{v:,.0f}"
+            for k, v in b.items())
+
+    def coef_cover(d):
+        tot = d["مقدار سالم"].sum()
+        return round(float(d.loc[d["ضریب از فایل"], "مقدار سالم"].sum()) / tot * 100, 1) \
+            if tot > 0 else np.nan
+
+    extra = (prod.groupby(keys)
+             .apply(lambda d: pd.Series({"جزئیات ضرایب (ضریب×تعداد)": coef_break(d),
+                                         "درصد تولید با ضریب واقعی": coef_cover(d)}),
+                    include_groups=False)
+             .reset_index())
+    extra = extra.drop(columns=["کد پرسنلی"], errors="ignore")
+    detail = detail.merge(extra, on=["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], how="left")
 
     detail = score_table(detail, lookup, bands, groups)
 
@@ -569,6 +694,12 @@ def autosize(ws, df, max_width=60):
 GUIDE_ROWS = [
     ("فرمول محاسبه", "PPM = (تعداد خطای منتسب به اپراتور ÷ تولید همسنگ) × ۱,۰۰۰,۰۰۰"),
     ("تولید همسنگ", "جمع(تعداد تولید سالم هر ردیف × ضریب ایستگاه/زیرعملیات از فایل ضریب)"),
+    ("تعیین ضریب", "۱) اصلاح دستی شما در فایل نگاشت  ۲) تطبیق (محصول، زیرعملیات) در فایل ضریب  "
+                 " ۳) تطبیق (خانواده محصول، زیرعملیات)  ۴) در غیر این صورت ضریب ۱"),
+    ("تعداد خطا", "فقط ستون «تعداد عیب مربوطه» از فایل اطلاعات جامع کیفیت؛ اگر خالی باشد صفر لحاظ می‌شود"),
+    ("تشخیص خطِ عیب", "از فایل اسامی بازرس: اگر نامی در ستون «بازرس مسبب ایراد» باشد، خط و فرآیند همان بازرس؛ "
+                   "وگرنه اگر خود اپراتورِ مسبب در فایل اسامی بازرس باشد، خط و فرآیند خودش. "
+                   "ستون «تطابق با خط بازرس» نشان می‌دهد انتساب خطا با این خط هم‌خوان است یا نه"),
     ("امتیاز PPM", "از جدول PPM با توجه به گروه ایستگاه (۵۰ امتیاز سهم PPM)"),
     ("امتیاز الزامات کیفی", "داده‌ای در فایل‌ها نیست؛ در ستون‌های «مفروض» امتیاز کامل در نظر گرفته شده"),
     ("نمره نهایی", "میانگین وزنی امتیاز PPM زیرعملیات‌ها + امتیاز الزامات کیفی "
@@ -652,9 +783,12 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                     highlight_col="درصد امتیاز PPM (میانگین وزنی)")
 
         # --- ریز خطاها ---
-        dcols = ["ردیف", "ماه", "تاریخ سفارش", "اپراتور", "نام محصول", "خانواده محصول",
-                 "شرح عیب", "فرآیند OPC", "تعداد خطا", "ایستگاه", "زیر عملیات هدف",
-                 "زیر عملیات", "روش انتساب", "انطباق مستقیم با قاعده", "شماره سفارش تولید"]
+        dcols = ["ردیف", "ماه", "تاریخ سفارش", "اپراتور", "بازرس", "خط (از فایل بازرس)",
+                 "فرآیند (از فایل بازرس)", "منبع تشخیص خط", "نام محصول", "خانواده محصول",
+                 "گروه محصول نهایی", "برنچ", "شرح عیب", "فرآیند OPC", "تعداد عیب",
+                 "تعداد عیب مربوطه", "تعداد خطا", "ایستگاه", "زیر عملیات هدف",
+                 "زیر عملیات", "روش انتساب", "انطباق مستقیم با قاعده",
+                 "تطابق با خط بازرس", "شماره سفارش تولید"]
         dcols = [c for c in dcols if c in defects.columns]
         defects[dcols].to_excel(writer, sheet_name="ریز خطاها", index=False)
         autosize(writer.sheets["ریز خطاها"], defects[dcols])
@@ -665,6 +799,26 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         ucols = [c for c in ucols if c in unnamed.columns]
         unnamed[ucols].to_excel(writer, sheet_name="خطاهای بدون نام اپراتور", index=False)
         autosize(writer.sheets["خطاهای بدون نام اپراتور"], unnamed[ucols])
+
+        # --- خلاصه عیوب بر اساس خط (از فایل اسامی بازرس) ---
+        if "خط (از فایل بازرس)" in defects.columns:
+            lg = (defects.assign(**{"خط": defects["خط (از فایل بازرس)"].replace("", "نامشخص")})
+                  .groupby(["ماه", "خط", "فرآیند (از فایل بازرس)"])
+                  .agg(تعداد_رخداد=("تعداد خطا", "size"),
+                       جمع_خطا=("تعداد خطا", "sum"),
+                       تعداد_اپراتور=("اپراتور", "nunique"))
+                  .reset_index())
+            lg["جمع_خطا"] = lg["جمع_خطا"].astype(float)
+            tot_line = (defects.assign(**{"خط": defects["خط (از فایل بازرس)"].replace("", "نامشخص")})
+                        .groupby(["خط", "فرآیند (از فایل بازرس)"])
+                        .agg(تعداد_رخداد=("تعداد خطا", "size"),
+                             جمع_خطا=("تعداد خطا", "sum")).reset_index())
+            tot_line.insert(0, "ماه", "کل دوره")
+            tot_line["تعداد_اپراتور"] = np.nan
+            lg = pd.concat([tot_line, lg], ignore_index=True)
+            lg = lg.sort_values(["ماه", "جمع_خطا"], ascending=[True, False])
+            lg.to_excel(writer, sheet_name="عیوب بر اساس خط", index=False)
+            autosize(writer.sheets["عیوب بر اساس خط"], lg)
 
         # --- میانگین PPM به تفکیک زیرعملیات (ردیابی خط/ایستگاه) ---
         grp_cols = ["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM",
@@ -681,6 +835,23 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"])
         agg.to_excel(writer, sheet_name="میانگین PPM زیرعملیات", index=False)
         autosize(writer.sheets["میانگین PPM زیرعملیات"], agg)
+
+        # --- فهرست زیرعملیات‌های فایل کارایی (برای تکمیل توسط کاربر) ---
+        zmap = cfg["zir"].copy()
+        pz = (prod.groupby(["زیر عملیات", "زیر عملیات یونیک شده"])
+              .agg(تعداد_ردیف=("مقدار سالم", "size"),
+                   جمع_تولید=("مقدار سالم", "sum"),
+                   تعداد_نفر=("نام پرسنل", "nunique"),
+                   مراکز_کاری=("مرکز کاری", lambda v: " | ".join(list(dict.fromkeys(v.dropna()))[:4])),
+                   محصولات=("نام محصول", lambda v: " | ".join(list(dict.fromkeys(v.dropna()))[:4])))
+              .reset_index().sort_values("جمع_تولید", ascending=False))
+        pz = pz.merge(zmap[["زیر عملیات", "منبع"]], on="زیر عملیات", how="left")
+        pz["زیر عملیات یونیک شده (اصلاحی - اختیاری)"] = ""
+        pz = pz[["زیر عملیات", "زیر عملیات یونیک شده", "زیر عملیات یونیک شده (اصلاحی - اختیاری)",
+                 "منبع", "تعداد_ردیف", "تعداد_نفر", "جمع_تولید", "مراکز_کاری", "محصولات"]]
+        pz.to_excel(writer, sheet_name="فهرست زیرعملیات‌ها", index=False)
+        autosize(writer.sheets["فهرست زیرعملیات‌ها"], pz, max_width=45)
+        style_sheet(writer.sheets["فهرست زیرعملیات‌ها"], pz)
 
         # --- بازبینی نگاشت ضریب ---
         zarib = cfg["zarib"].copy()
@@ -718,6 +889,99 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             ws.freeze_panes = "A2"
 
 
+
+# ---------------------------------------------------------------------------
+# فایل‌های قابل تکمیل برای کاربر (زیرعملیات و ضریب)
+# ---------------------------------------------------------------------------
+FILL_GUIDE_ZIR = [
+    ("هدف", "تبدیل همه «زیر عملیات»های فایل کارایی پرسنل به «زیر عملیات یونیک شده»"),
+    ("ستون‌های پرشده", "زیر عملیات | زیر عملیات یونیک شده (پیشنهاد فعلی) | منبع تشخیص | حجم تولید"),
+    ("کاری که شما می‌کنید", "ستون «یونیک‌شده اصلاحی» را فقط جایی پر کنید که پیشنهاد فعلی اشتباه است؛ "
+                        "اگر خالی بماند همان پیشنهاد فعلی استفاده می‌شود"),
+    ("منابع تشخیص", "فایل زیرعملیات = از فایل «زیر عملیات یونیک شده» شما | "
+                 "قاعده اکتشافی = حدس برنامه بر اساس نام (حتماً بازبینی شود)"),
+    ("فهرست مجاز", "تکمیل کاری | قطعه گذاری و لحیم کاری دستی | قطعه گذاری و شارژ دستی | "
+                "قطعه گذاری ماشینی | وان قلع | فرمینگ | کنترل چشمی | ICT | پروگرام | کنترل نهایی | شارژ دستی"),
+]
+
+FILL_GUIDE_ZARIB = [
+    ("هدف", "تعیین ضریب (تعداد حالت‌های خرابی PFMEA) برای هر ترکیب محصول × زیرعملیات"),
+    ("ستون‌های پرشده", "محصول (از گروه‌بندی) | زیر عملیات | زیرعملیات یونیک‌شده | حجم تولید | "
+                    "نزدیک‌ترین فرآیند در فایل ضریب | ضریب پیشنهادی | اطمینان"),
+    ("کاری که شما می‌کنید", "ستون «ضریب قطعی» را پر کنید (مثلاً ۲، ۴، ۶، ۱۰). "
+                        "اگر محصول در فایل ضریب نیست، نام معادل آن را در ستون «محصول معادل در فایل ضریب» بنویسید"),
+    ("نکته مهم", "حدود ۲۴٪ حجم تولید ضریب واقعی دارد (محصول یا خانواده در فایل ضریب پیدا شده)؛ "
+               "بقیه ضریب ۱ گرفته‌اند. برای بقیه محصولات باید یا فایل ضریب را تکمیل کنید "
+               "یا در همین فایل ضریب قطعی را وارد کنید"),
+    ("ضریب صفر", "ضریب ۰ یعنی ایستگاه هیچ حالت خرابی اپراتوری ندارد (مثل مونتاژ عقربه‌ها)؛ "
+                "در این صورت تولید همسنگ آن ایستگاه صفر می‌شود"),
+]
+
+
+def write_fill_templates(prod: pd.DataFrame, cfg: dict, out_dir: Path) -> None:
+    """ساخت دو فایل اکسل که کاربر آن‌ها را تکمیل و برمی‌گرداند."""
+    # ---------- ۱) زیرعملیات ----------
+    zmap = cfg["zir"].copy()
+    z = (prod.groupby(["زیر عملیات", "زیر عملیات یونیک شده"])
+         .agg(تعداد_ردیف=("مقدار سالم", "size"),
+              جمع_تولید=("مقدار سالم", "sum"),
+              تعداد_نفر=("نام پرسنل", "nunique"),
+              مراکز_کاری=("مرکز کاری", lambda v: " | ".join(list(dict.fromkeys(v.dropna()))[:4])),
+              محصولات=("نام محصول", lambda v: " | ".join(list(dict.fromkeys(v.dropna()))[:4])))
+         .reset_index().sort_values("جمع_تولید", ascending=False))
+    z = z.merge(zmap[["زیر عملیات", "منبع"]], on="زیر عملیات", how="left")
+    z = z.rename(columns={"زیر عملیات یونیک شده": "زیر عملیات یونیک شده (پیشنهاد فعلی)"})
+    z["یونیک‌شده اصلاحی (فقط اگر اشتباه است پر کنید)"] = ""
+    z["توضیح شما"] = ""
+    z = z[["زیر عملیات", "زیر عملیات یونیک شده (پیشنهاد فعلی)",
+           "یونیک‌شده اصلاحی (فقط اگر اشتباه است پر کنید)", "منبع",
+           "تعداد_ردیف", "تعداد_نفر", "جمع_تولید", "مراکز_کاری", "محصولات", "توضیح شما"]]
+
+    # ---------- ۲) ضریب ----------
+    zar = cfg["zarib"].copy()
+    zar = zar.sort_values("مقدار تولید", ascending=False)
+    keep = [c for c in ["محصول", "زیر عملیات", "خانواده محصول", "گروه محصول نهایی",
+                        "سطح تطابق", "ضریب از فایل", "توضیح", "مقدار تولید",
+                        "تعداد ردیف", "ضریب مصرفی"] if c in zar.columns]
+    zar = zar[keep].rename(columns={"ضریب از فایل": "ضریب تشخیص‌داده‌شده",
+                                   "ضریب مصرفی": "ضریب مصرفی (فعلی)"})
+    zar["ضریب قطعی (شما وارد کنید)"] = ""
+    zar["محصول معادل در فایل ضریب (اگر نام فرق دارد)"] = ""
+    zar["فرآیند در فایل ضریب (اگر می‌دانید)"] = ""
+
+    guide_z = pd.DataFrame(FILL_GUIDE_ZIR, columns=["موضوع", "توضیح"])
+    guide_r = pd.DataFrame(FILL_GUIDE_ZARIB, columns=["موضوع", "توضیح"])
+
+    with pd.ExcelWriter(out_dir / "تکمیل زیرعملیات.xlsx", engine="openpyxl") as w:
+        guide_z.to_excel(w, sheet_name="راهنما", index=False)
+        z.to_excel(w, sheet_name="زیرعملیات‌ها", index=False)
+        for ws in w.book.worksheets:
+            ws.sheet_view.rightToLeft = True
+            ws.freeze_panes = "A2"
+            from openpyxl.styles import Font, PatternFill
+            for cell in ws[1]:
+                cell.font = Font(bold=True)
+                cell.fill = PatternFill("solid", fgColor="DDEBF7")
+        autosize(w.sheets["زیرعملیات‌ها"], z, max_width=50)
+        autosize(w.sheets["راهنما"], guide_z, max_width=95)
+
+    with pd.ExcelWriter(out_dir / "تکمیل ضریب.xlsx", engine="openpyxl") as w:
+        guide_r.to_excel(w, sheet_name="راهنما", index=False)
+        zar.to_excel(w, sheet_name="ضریب‌ها", index=False)
+        for ws in w.book.worksheets:
+            ws.sheet_view.rightToLeft = True
+            ws.freeze_panes = "A2"
+            from openpyxl.styles import Font, PatternFill
+            for cell in ws[1]:
+                cell.font = Font(bold=True)
+                cell.fill = PatternFill("solid", fgColor="DDEBF7")
+        autosize(w.sheets["ضریب‌ها"], zar, max_width=50)
+        autosize(w.sheets["راهنما"], guide_r, max_width=95)
+
+    print(f"فایل تکمیل زیرعملیات: {out_dir / 'تکمیل زیرعملیات.xlsx'}")
+    print(f"فایل تکمیل ضریب: {out_dir / 'تکمیل ضریب.xlsx'}")
+
+
 # ---------------------------------------------------------------------------
 def main() -> None:
     month_filter = sys.argv[1] if len(sys.argv) > 1 else None
@@ -727,13 +991,16 @@ def main() -> None:
     qual = C.load_quality(ROOT / C.DATA_FILES["quality"])
     groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
     ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
+    insp = C.load_inspectors(ROOT / C.DATA_FILES["insp"])
+    print(f"اسامی بازرس: {len(insp)} نفر")
     cfg = load_config()
     cfg["bands"] = ppm_bands
     cfg["groups"] = ppm_groups
     lookup = build_ppm_lookup(cfg)
 
-    prod = prepare_production(perf, groups, cfg)
-    defects = prepare_defects(qual, groups, cfg)
+    coef_raw = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
+    prod = prepare_production(perf, groups, cfg, coef_raw)
+    defects = prepare_defects(qual, groups, cfg, insp)
 
     if month_filter:
         prod = prod[prod["ماه"] == month_filter]
@@ -760,6 +1027,7 @@ def main() -> None:
     print(f"تعداد خطاهای منتسب به اپراتور: {len(defects):,} "
           f"(جمع {defects['تعداد خطا'].sum():.0f})")
     print(f"خطاهای اپراتوری بدون نام اپراتور: {len(unnamed):,} ردیف")
+    write_fill_templates(prod, cfg, OUTPUT)
     print(f"خروجی: {out_path}")
 
 
