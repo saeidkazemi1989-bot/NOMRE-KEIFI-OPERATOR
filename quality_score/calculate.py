@@ -787,6 +787,9 @@ GUIDE_ROWS = [
                    "ستون «روش انتساب» در برگه ریز خطاها علت هر انتخاب را نشان می‌دهد"),
     ("نکته ۱", "فقط خطاهایی با عامل مسبب «اپراتور» و دارای نام اپراتور محاسبه شده‌اند"),
     ("نکته ۲", "خطاهای اپراتوری بدون نام در برگه «خطاهای بدون نام اپراتور» آمده تا تکمیل شوند"),
+    ("ثبت تکراری", "ردیف‌هایی از فایل کیفیت که همه ستون‌هایشان عیناً با ردیف دیگری یکسان است، "
+                 "ثبت تکراری (باگ) در نظر گرفته شده و از محاسبات حذف شده‌اند؛ "
+                 "فهرست آن‌ها در برگه «تکراری‌های فایل کیفیت» است"),
     ("نکته ۳", "ضریب فقط برای محصول/زیرعملیات‌هایی اعمال شده که در فایل ضریب پیدا شده باشند؛ "
                "بقیه ضریب ۱ گرفته‌اند (برگه بازبینی نگاشت ضریب)"),
     ("نکته ۴", "کدهای کالای بدون گروه‌بندی در برگه «کدهای بدون گروه‌بندی» آمده است"),
@@ -794,7 +797,8 @@ GUIDE_ROWS = [
 
 
 def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
-                 prod: pd.DataFrame, cfg: dict, months: list, path: Path) -> None:
+                 prod: pd.DataFrame, cfg: dict, months: list, path: Path,
+                 dup_report: "pd.DataFrame | None" = None) -> None:
     detail = report["detail"]
     summary = report["summary"]
 
@@ -869,6 +873,21 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         dcols = [c for c in dcols if c in defects.columns]
         defects[dcols].to_excel(writer, sheet_name="ریز خطاها", index=False)
         autosize(writer.sheets["ریز خطاها"], defects[dcols])
+
+        # --- ردیف‌های تکراریِ فایل کیفیت (ثبت تکراری) ---
+        if dup_report is not None and len(dup_report):
+            rep = dup_report.copy()
+            rep["وضعیت"] = np.where(rep["تکراری_اضافی"], "حذف‌شده (ثبت تکراری)",
+                                    "نگه‌داشته‌شده (اولین مورد)")
+            cols = ["ردیف", "وضعیت", "تعداد_در_گروه", "ماه", "تاریخ سفارش", "شماره سفارش تولید",
+                    "نام محصول", "کد محصول", "شرح عیب", "تعداد عیب", "تعداد عیب مربوطه",
+                    "Mعامل مسبب 6", "اپراتور مسبب ایراد", "بازرس مسبب ایراد", "ایستگاه"]
+            cols = [c for c in cols if c in rep.columns]
+            rep = rep[cols].sort_values(["شماره سفارش تولید", "شرح عیب", "ردیف"]
+                                        if "شماره سفارش تولید" in rep.columns else ["ردیف"])
+            rep.to_excel(writer, sheet_name="تکراری‌های فایل کیفیت", index=False)
+            autosize(writer.sheets["تکراری‌های فایل کیفیت"], rep, max_width=40)
+            style_sheet(writer.sheets["تکراری‌های فایل کیفیت"], rep)
 
         # --- خطاهای اپراتوری بدون نام ---
         ucols = ["ردیف", "ماه", "تاریخ سفارش", "شرح عیب", "فرآیند OPC", "تعداد خطا",
@@ -1065,7 +1084,15 @@ def main() -> None:
 
     print("در حال خواندن داده‌ها ...")
     perf = C.load_performance(ROOT / C.DATA_FILES["perf"])
-    qual = C.load_quality(ROOT / C.DATA_FILES["quality"])
+    qual_raw = C.load_quality(ROOT / C.DATA_FILES["quality"])
+
+    # --- بررسی ردیف‌های کاملاً تکراریِ فایل کیفیت (ثبت تکراری = باگ) ---
+    dup_extra = int(qual_raw["تکراری_اضافی"].sum())
+    dup_rows = qual_raw[qual_raw["در_گروه_تکراری"]].copy()
+    dup_op = dup_extra and int((qual_raw.loc[qual_raw["تکراری_اضافی"], "عامل مسبب"] == "اپراتور").sum())
+    print(f"ردیف‌های تکراریِ فایل کیفیت: {len(dup_rows):,} ردیف درگیر | "
+          f"{dup_extra:,} ردیف اضافی حذف شد")
+    qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
     groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
     ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
     insp = C.load_inspectors(ROOT / C.DATA_FILES["insp"])
@@ -1097,7 +1124,7 @@ def main() -> None:
 
     months = sorted(report["summary"]["ماه"].dropna().unique())
     out_path = OUTPUT / ("نمره کیفی.xlsx" if not month_filter else f"نمره کیفی {month_filter.replace('/', '-')}.xlsx")
-    write_output(report, defects, unnamed, prod, cfg, months, out_path)
+    write_output(report, defects, unnamed, prod, cfg, months, out_path, dup_rows)
 
     print(f"ماه‌ها: {months}")
     print(f"تعداد ردیف تولید: {len(prod):,}")

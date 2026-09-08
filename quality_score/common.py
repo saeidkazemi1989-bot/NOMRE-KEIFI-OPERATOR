@@ -428,8 +428,27 @@ def load_performance(path: Path) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # اطلاعات جامع کیفیت حین تولید
 # ---------------------------------------------------------------------------
+def mark_duplicates(df: pd.DataFrame) -> pd.DataFrame:
+    """علامت‌گذاری ردیف‌هایی که **تمام** اطلاعاتشان با ردیف دیگری یکسان است.
+
+    چنین ردیف‌هایی ثبتِ تکراری در نظر گرفته می‌شوند: اولین مورد نگه داشته
+    می‌شود («تکراری_اضافی = False») و بقیه برای حذف از محاسبات علامت
+    می‌خورند («تکراری_اضافی = True»).
+    """
+    df = df.copy()
+    extra = df.duplicated(keep="first")
+    in_group = df.duplicated(keep=False)
+    df["تکراری_اضافی"] = extra
+    df["در_گروه_تکراری"] = in_group
+    # تعداد عضوهای هر گروه تکراری (برای گزارش)
+    keys = [c for c in df.columns if c not in ("تکراری_اضافی", "در_گروه_تکراری")]
+    df["تعداد_در_گروه"] = df.groupby(keys, dropna=False)["در_گروه_تکراری"].transform("size")
+    return df
+
+
 def load_quality(path: Path) -> pd.DataFrame:
     df = pd.read_excel(path)
+    df = mark_duplicates(df)  # قبل از افزودن ستون‌های کمکی (مثل شماره ردیف)
     df["ماه"] = df["تاریخ سفارش"].map(month_of)
     df["کد"] = df["کد محصول"].map(code_str)
     df["اپراتور"] = df["اپراتور مسبب ایراد"].map(norm)
