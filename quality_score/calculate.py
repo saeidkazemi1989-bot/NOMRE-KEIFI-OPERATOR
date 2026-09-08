@@ -1,334 +1,767 @@
 # -*- coding: utf-8 -*-
-"""توابع مشترک خواندن و پاک‌سازی فایل‌های ورودی محاسبه نمره کیفی."""
+"""محاسبه نمره کیفی ماهانه اپراتورها.
+
+روش اجرا:
+    python3 quality_score/calculate.py            # همه ماه‌های موجود
+    python3 quality_score/calculate.py 1405/03    # فقط یک ماه
+
+خروجی:
+    output/نمره کیفی.xlsx
+"""
 
 from __future__ import annotations
 
-import re
+import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
 
+import numpy as np
 import pandas as pd
 
-# ---------------------------------------------------------------------------
-# نام فایل‌های ورودی (در ریشه مخزن)
-# ---------------------------------------------------------------------------
-DATA_FILES = {
-    "perf": "کارایی پرسنل (1).xlsx",            # گزارش ثبت عملکرد تولید
-    "quality": "اطلاعات جامع کیفیت حین تولید (7).xlsx",  # خطاهای حین تولید
-    "group": "گروه بندی محصولات.xlsx",           # کد کالا -> محصول/خانواده
-    "coef": "ضریب ایستگاه های تولیدی.xlsx",      # ضریب ایستگاه (PFMEA)
-    "zir": "زیر عملیات یونیک شده.xlsx",          # زیرعملیات -> زیرعملیات یونیک شده
-    "ppm": "PPM.xlsx",                           # جدول امتیازدهی PPM
-}
+# وارد کردن ماژول common بدون وابستگی به محل اجرای اسکریپت
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+try:
+    import common as C  # noqa: E402
+except ModuleNotFoundError:  # پوشه‌ها تو در تو کپی شده باشند
+    for _p in _HERE.parents:
+        if (_p / "common.py").exists():
+            sys.path.insert(0, str(_p))
+            break
+    import common as C  # noqa: E402
 
-_AR_TO_FA = str.maketrans({"ي": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه", "ۆ": "و"})
+C.setup_utf8_console()
 
-
-# ---------------------------------------------------------------------------
-# پیدا کردن خودکار پوشه‌ی داده‌ها (مهم برای ویندوز و مسیرهای تو در تو)
-# ---------------------------------------------------------------------------
-def find_root(start: "Path | None" = None) -> Path:
-    """بالا می‌رود تا اولین پوشه‌ای را پیدا کند که فایل‌های داده در آن است.
-
-    این تابع باعث می‌شود فرقی نکند اسکریپت از کجا اجرا شود یا پوشه‌ی
-    quality_score در چه عمقی کپی شده باشد.
-    """
-    here = (start or Path(__file__).resolve()).parent
-    candidates = [here, *here.parents]
-    for d in candidates:
-        if any((d / name).exists() for name in DATA_FILES.values()):
-            return d
-    # fallback: دو پوشه بالاتر (حالت استاندارد مخزن)
-    return here.parent if here.parent != here else here
-
-
-def missing_data_files(root: Path) -> list:
-    """لیست فایل‌های داده‌ای که در پوشه‌ی داده‌ها پیدا نشده‌اند."""
-    return [name for name in DATA_FILES.values() if not (root / name).exists()]
-
-
-def setup_utf8_console() -> None:
-    """جلوگیری از خطای نمایش فارسی در کنسول ویندوز."""
-    import sys
-    for stream in ("stdout", "stderr"):
-        s = getattr(sys, stream, None)
-        try:
-            if s is not None and hasattr(s, "reconfigure"):
-                s.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
-
-
-def norm(value) -> str | None:
-    """نرمال‌سازی متن فارسی: یکسان‌سازی ی/ک، حذف نیم‌فاصله و فاصله‌های اضافی."""
-    if value is None:
-        return None
-    if isinstance(value, float) and pd.isna(value):
-        return None
-    text = str(value).translate(_AR_TO_FA)
-    text = text.replace("\u200c", " ").replace("\u200d", " ").replace("\t", " ")
-    text = re.sub(r"\s+", " ", text).strip()
-    return text or None
-
-
-def code_str(value) -> str | None:
-    """تبدیل کد کالا/محصول به رشته استاندارد (بدون اعشار)."""
-    if value is None:
-        return None
-    if isinstance(value, float) and pd.isna(value):
-        return None
-    try:
-        return str(int(float(value)))
-    except (TypeError, ValueError):
-        text = norm(value)
-        return text
-
-
-def month_of(jalali_date) -> str | None:
-    """گرفتن ماه شمسی از رشته تاریخ (مثل 1405/03/12 -> 1405/03)."""
-    text = norm(jalali_date)
-    if not text:
-        return None
-    match = re.match(r"^(\d{4})[/\-.](\d{1,2})", text)
-    if not match:
-        return None
-    return f"{match.group(1)}/{int(match.group(2)):02d}"
-
-
-def read_excel(path: Path, **kwargs) -> pd.DataFrame:
-    return pd.read_excel(path, **kwargs)
+ROOT = C.find_root()
+CONFIG = ROOT / "config"
+OUTPUT = ROOT / "output"
+OUTPUT.mkdir(parents=True, exist_ok=True)
 
 
 # ---------------------------------------------------------------------------
-# گروه‌بندی محصولات
+# خواندن نگاشت‌ها
 # ---------------------------------------------------------------------------
-def load_product_groups(path: Path) -> pd.DataFrame:
-    """خواندن فایل گروه‌بندی محصولات.
+def load_config() -> dict:
+    cfg = {}
+    required = ["negasht_mahsul.csv", "negasht_zir_amaliat.csv", "negasht_zarib.csv",
+                "negasht_ppm.csv", "negasht_khata.csv", "ppm_bands.csv", "ppm_groups.csv"]
 
-    خروجی: ستون‌های کد محصول، نام محصول، خانواده محصول، نام محصول ترکیبی،
-    گروه محصول نهایی، برنچ
-    """
-    raw = pd.read_excel(path, header=None)
-    raw = raw.iloc[:, :7]
-    raw.columns = [
-        "کد محصول",
-        "نام محصول کامل",
-        "نام محصول",
-        "خانواده محصول",
-        "نام محصول ترکیبی",
-        "گروه محصول نهایی",
-        "برنچ",
-    ]
-    raw = raw.iloc[1:].copy()  # ردیف اول در واقع سرستونِ واقعی نیست
-    raw["کد"] = raw["کد محصول"].map(code_str)
-    for col in raw.columns:
-        if col != "کد":
-            raw[col] = raw[col].map(norm)
-    raw = raw[raw["کد"].notna()]
-    dup = raw[raw.duplicated("کد", keep=False)].copy()
-    groups = raw.drop_duplicates("کد", keep="first").reset_index(drop=True)
-    return groups, dup
+    def ensure_config() -> None:
+        """اگر فایل‌های نگاشت ساخته نشده باشند، خودکار ساخته می‌شوند."""
+        if all((CONFIG / name).exists() for name in required):
+            return
+        print("فایل‌های نگاشت پیدا نشد؛ در حال ساخت خودکار آن‌ها ...")
+        import build_mappings  # noqa: E402
+        build_mappings.main()
 
+    ensure_config()
 
-# ---------------------------------------------------------------------------
-# زیرعملیات یونیک شده
-# ---------------------------------------------------------------------------
-def load_zir_map(path: Path) -> pd.DataFrame:
-    raw = pd.read_excel(path)
-    raw = raw.rename(columns={raw.columns[0]: "زیر عملیات",
-                              raw.columns[1]: "زیر عملیات یونیک شده",
-                              raw.columns[2]: "کد کالا"})
-    raw["زیر عملیات"] = raw["زیر عملیات"].map(norm)
-    raw["زیر عملیات یونیک شده"] = raw["زیر عملیات یونیک شده"].map(norm)
-    raw["کد"] = raw["کد کالا"].map(code_str)
-    return raw[["زیر عملیات", "زیر عملیات یونیک شده", "کد"]]
+    def read(name: str) -> pd.DataFrame:
+        path = CONFIG / name
+        if not path.exists():
+            raise FileNotFoundError(
+                f"فایل نگاشت {path} وجود ندارد و ساخت خودکار هم ناموفق بود.\n"
+                f"دستی اجرا کنید:  python run.py")
+        return pd.read_csv(path, dtype=str).fillna("")
+
+    cfg["mahsul"] = read("negasht_mahsul.csv")
+    cfg["zir"] = read("negasht_zir_amaliat.csv")
+    cfg["zarib"] = read("negasht_zarib.csv")
+    cfg["ppm_map"] = read("negasht_ppm.csv")
+    cfg["khata"] = read("negasht_khata.csv")
+    cfg["bands"] = pd.read_csv(CONFIG / "ppm_bands.csv")
+    cfg["groups"] = pd.read_csv(CONFIG / "ppm_groups.csv", dtype=str).fillna("")
+    return cfg
 
 
 # ---------------------------------------------------------------------------
-# ضریب ایستگاه‌های تولیدی
+# مرحله ۱: آماده‌سازی تولید
 # ---------------------------------------------------------------------------
-def load_coefficients(path: Path) -> pd.DataFrame:
-    raw = pd.read_excel(path)
-    raw = raw.rename(columns={raw.columns[1]: "نام محصولات",
-                              raw.columns[2]: "نام فرآیند کنترلی /تولیدی",
-                              raw.columns[3]: "ضریب"})
-    raw = raw[["نام محصولات", "نام فرآیند کنترلی /تولیدی", "ضریب"]].copy()
-    raw["محصول"] = raw["نام محصولات"].map(norm)
-    raw["فرآیند"] = raw["نام فرآیند کنترلی /تولیدی"].map(norm)
-    raw = raw[raw["محصول"].notna() & raw["فرآیند"].notna() & raw["ضریب"].notna()]
-    raw["ضریب"] = pd.to_numeric(raw["ضریب"], errors="coerce")
-    raw = raw[raw["ضریب"].notna()]
-    raw = raw.drop_duplicates(["محصول", "فرآیند"], keep="first").reset_index(drop=True)
-    return raw[["محصول", "فرآیند", "ضریب"]]
+def prepare_production(perf: pd.DataFrame, groups: pd.DataFrame,
+                       cfg: dict) -> pd.DataFrame:
+    df = perf.merge(groups[["کد", "نام محصول", "خانواده محصول", "گروه محصول نهایی", "برنچ"]],
+                    on="کد", how="left")
+
+    # تکمیل محصولات حل‌نشده از فایل نگاشت دستی
+    manual = cfg["mahsul"]
+    manual = manual[manual["نام محصول"].str.strip() != ""]
+    if not manual.empty:
+        mmap = dict(zip(manual["کد"], manual["نام محصول"]))
+        fmap = dict(zip(manual["کد"], manual["خانواده محصول"]))
+        df["نام محصول"] = df["نام محصول"].fillna(df["کد"].map(mmap))
+        df["خانواده محصول"] = df["خانواده محصول"].fillna(df["کد"].map(fmap))
+    df["نام محصول"] = df["نام محصول"].fillna("نامشخص")
+    df["خانواده محصول"] = df["خانواده محصول"].fillna("نامشخص")
+
+    # زیرعملیات یونیک شده
+    zmap = cfg["zir"]
+    key_name = {(r["زیر عملیات"]): r["زیر عملیات یونیک شده"] for _, r in zmap.iterrows()}
+    df["زیر عملیات یونیک شده"] = df["زیر عملیات"].map(key_name).fillna(df["زیر عملیات"])
+
+    # ضریب
+    zkey = {(r["محصول"], r["زیر عملیات"]): r["ضریب مصرفی"] for _, r in cfg["zarib"].iterrows()}
+    df["ضریب"] = [float(zkey.get((p, z)) or 1) if str(zkey.get((p, z), "")).strip() != ""
+                  else 1.0 for p, z in zip(df["نام محصول"], df["زیر عملیات"])]
+    df["ضریب"] = pd.to_numeric(df["ضریب"], errors="coerce").fillna(1.0)
+    df["تولید همسنگ"] = df["مقدار سالم"] * df["ضریب"]
+    return df
 
 
 # ---------------------------------------------------------------------------
-# جدول PPM
+# مرحله ۲: انتخاب گروه جدول PPM
 # ---------------------------------------------------------------------------
-def parse_ppm_table(path: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """استخراج گروه‌های ایستگاه و بازه‌های امتیاز از فایل PPM.
+def build_ppm_lookup(cfg: dict) -> dict:
+    """{(زیرعملیات یونیک شده، خانواده محصول): گروه}  +  پیش‌فرض هر زیرعملیات"""
+    exact, fallback = {}, {}
+    for _, r in cfg["ppm_map"].iterrows():
+        if not r["گروه جدول PPM"]:
+            continue
+        if r["خانواده محصول"]:
+            exact[(r["زیر عملیات یونیک شده"], r["خانواده محصول"])] = r["گروه جدول PPM"]
+        else:
+            fallback[r["زیر عملیات یونیک شده"]] = r["گروه جدول PPM"]
+    return {"exact": exact, "fallback": fallback}
 
-    خروجی:
-      groups: گروه، عنوان ایستگاه، زیر عملیات، سهم امتیاز PPM، سهم امتیاز الزامات کیفی
-      bands : گروه، از، تا، امتیاز
-    """
-    raw = pd.read_excel(path, header=None)
-    groups: List[Dict] = []
-    bands: List[Dict] = []
-    current = None
-    group_idx = 0
-    last_upper = None
-    for _, row in raw.iterrows():
-        station = norm(row[1]) if len(row) > 1 else None
-        zir = norm(row[2]) if len(row) > 2 else None
-        method = norm(row[3]) if len(row) > 3 else None
-        note = norm(row[7]) if len(row) > 7 else None  # یادداشت میانگین PPM خط
-        if note:
-            method = f"{method} | {note}" if method else note
-        if station:
-            # ردیف‌های سرستون، توضیحات و پانویس گروه معتبر نیستند
-            if station in ("ایستگاه",) or "بازنگری" in station or "امتیاز دهی" in station:
-                current = None
+
+def ppm_group_for(yunik: str, family: str, lookup: dict) -> str | None:
+    return lookup["exact"].get((yunik, family)) or lookup["fallback"].get(yunik)
+
+
+# ---------------------------------------------------------------------------
+# مرحله ۳: انتساب خطا به زیرعملیات
+# ---------------------------------------------------------------------------
+def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict) -> pd.DataFrame:
+    d = qual[(qual["عامل مسبب"] == "اپراتور") & qual["اپراتور"].notna()].copy()
+    # ستون «نام محصول» خود گزارش کیفیت را نگه می‌داریم و از گروه‌بندی استفاده می‌کنیم
+    if "نام محصول" in d.columns:
+        d = d.rename(columns={"نام محصول": "نام محصول (گزارش کیفیت)"})
+    d = d.merge(groups[["کد", "نام محصول", "خانواده محصول"]], on="کد", how="left")
+    manual = cfg["mahsul"]
+    manual = manual[manual["نام محصول"].str.strip() != ""]
+    if not manual.empty:
+        mmap = dict(zip(manual["کد"], manual["نام محصول"]))
+        d["نام محصول"] = d["نام محصول"].fillna(d["کد"].map(mmap))
+    d["نام محصول"] = d["نام محصول"].fillna("نامشخص")
+    d["خانواده محصول"] = d["خانواده محصول"].fillna("")
+
+    rules = cfg["khata"].copy()
+    rules["اولویت"] = pd.to_numeric(rules["اولویت"], errors="coerce").fillna(999)
+    rules = rules.sort_values("اولویت")
+
+    def match(row):
+        for _, rule in rules.iterrows():
+            if rule["الگوی محصول"] and rule["الگوی محصول"] not in str(row["نام محصول"]):
                 continue
-            group_idx += 1
-            current = {
-                "گروه": f"G{group_idx}",
-                "عنوان ایستگاه": station,
-                "زیر عملیات": zir,
-                "سهم امتیاز PPM": _parse_shares(method)[0],
-                "سهم امتیاز الزامات کیفی": _parse_shares(method)[1],
-                "میانگین PPM مبنا": _parse_baseline(method),
-                "توضیح": method,
-            }
-            groups.append(current)
-            last_upper = 0
-            continue
-        if current is None:
-            continue
-        low, high, score = row[4], row[5], row[6]
-        if pd.isna(score):
-            continue
-        try:
-            score_val = float(score)
-        except (TypeError, ValueError):
-            continue
-        low_val = _to_number(low)
-        high_val = _to_number(high)
-        if low_val is None and isinstance(low, str) and "بیشتر" in norm(low):
-            low_val = (last_upper or 0) + 1
-        high_val = _to_number(high)
-        if high_val is None:
-            high_val = float("inf")
-        if low_val is None:
-            low_val = 0.0
-        last_upper = high_val if high_val != float("inf") else last_upper
-        bands.append({"گروه": current["گروه"], "از": low_val, "تا": high_val, "امتیاز": score_val})
-    return pd.DataFrame(groups), pd.DataFrame(bands)
+            opc = str(row["فرآیند OPC"] or "")
+            if rule["الگوی فرآیند OPC"] and rule["الگوی فرآیند OPC"] not in opc:
+                continue
+            desc = str(row["شرح عیب"] or "")
+            if rule["الگوی شرح عیب"] and rule["الگوی شرح عیب"] not in desc:
+                continue
+            return rule["زیر عملیات هدف"], f"قاعده {int(rule['اولویت'])}"
+        return None, "بدون قاعده"
+
+    targets = d.apply(match, axis=1, result_type="expand")
+    d["زیر عملیات هدف"] = targets[0]
+    d["روش انتساب"] = targets[1]
+    return d
 
 
-def _parse_baseline(method: str | None) -> float | None:
-    """استخراج میانگین PPM مبنای خط از یادداشت جدول PPM."""
-    if not method:
-        return None
-    m = re.search(r"میانگین\s*PPM[^\d]*([\d,\.]+)", method)
-    if not m:
-        return None
-    try:
-        return float(m.group(1).replace(",", ""))
-    except ValueError:
-        return None
+def load_aliases(cfg: dict) -> dict:
+    """زنجیره جایگزین زیرعملیات‌ها: {هدف: [جایگزین‌ها]}"""
+    path = CONFIG / "alias_zir_amaliat.csv"
+    if not path.exists():
+        return {}
+    df = pd.read_csv(path, dtype=str).fillna("")
+    return {r["زیرعملیات هدف"]: [x.strip() for x in str(r["جایگزین‌ها"]).split("|") if x.strip()]
+            for _, r in df.iterrows()}
 
 
-def _parse_shares(method: str | None) -> Tuple[float, float]:
-    """استخراج سهم امتیاز PPM و الزامات کیفی از متن روش محاسبه."""
-    ppm_share, req_share = 0.0, 0.0
-    if not method:
-        return ppm_share, req_share
-    text = method
-    m = re.search(r"(\d+)\s*امتیاز\s*PPM", text)
-    if m:
-        ppm_share = float(m.group(1))
-    m = re.search(r"(\d+)\s*امتیاز\s*الزا?\s*مات\s*کیفی", text.replace("\n", " "))
-    if m:
-        req_share = float(m.group(1))
-    if ppm_share == 0 and req_share == 0 and "الزامات کیفی" in text:
-        req_share = 100.0
-    return ppm_share, req_share
+def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
+                      aliases: dict) -> pd.DataFrame:
+    """انتساب هر خطا به یکی از زیرعملیات‌های واقعی اپراتور در همان ماه.
 
-
-def _to_number(value):
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not pd.isna(value):
-        return float(value)
-    text = norm(value)
-    if not text:
-        return None
-    if "بیشتر" in text:
-        return None
-    digits = re.sub(r"[^\d.]", "", text)
-    if not digits:
-        return None
-    try:
-        return float(digits)
-    except ValueError:
-        return None
-
-
-def ppm_score(ppm_value, bands: pd.DataFrame) -> float | None:
-    """امتیاز PPM بر اساس بازه‌های یک گروه جدول PPM.
-
-    - PPM صفر => بیشترین امتیاز آن گروه
-    - PPM بیشتر از آخرین بازه => کمترین امتیاز (۰)
+    اگر زیرعملیات هدفِ قاعده در میان زیرعملیات‌های اپراتور (برای همان محصول)
+    نباشد، ابتدا در کل ماهِ اپراتور جستجو می‌شود و در نهایت به زیرعملیات با
+    بیشترین تولید همسنگ نسبت داده می‌شود.
     """
-    if ppm_value is None or pd.isna(ppm_value):
-        return None
-    if bands is None or bands.empty:
-        return None
-    sub = bands
-    if ppm_value <= 0:
-        return float(sub["امتیاز"].max())
-    hit = sub[(sub["از"] <= ppm_value) & (ppm_value <= sub["تا"])]
-    if not hit.empty:
-        return float(hit.iloc[0]["امتیاز"])
-    # بالاترین بازه (بیشتر از آخرین حد) => کمترین امتیاز
-    return float(sub.sort_values("تا").iloc[-1]["امتیاز"])
+    d = defects.copy()
+    # شاخص تولید: (ماه، اپراتور، محصول، یونیک) -> همسنگ
+    by_prod = {}
+    by_month = {}
+    for (mo, op, prod, yun), qty in prod_index.items():
+        by_prod.setdefault((mo, op, prod), {})[yun] = qty
+        by_month.setdefault((mo, op), {})[yun] = by_month.setdefault((mo, op), {}).get(yun, 0) + qty
+
+    assigned, methods, fallback_flag = [], [], []
+    for _, r in d.iterrows():
+        target = r["زیر عملیات هدف"]
+        key_prod = (r["ماه"], r["اپراتور"], r["نام محصول"])
+        key_month = (r["ماه"], r["اپراتور"])
+        cand_prod = by_prod.get(key_prod, {})
+        cand_month = by_month.get(key_month, {})
+        method = r["روش انتساب"]
+        chosen = None
+        if target and cand_prod and target in cand_prod:
+            chosen = target
+        elif target and cand_month and target in cand_month:
+            chosen = target
+            method += " (از کل ماه)"
+        else:
+            # زنجیره جایگزین‌ها
+            for alt in aliases.get(target, []):
+                if cand_prod and alt in cand_prod:
+                    chosen, method = alt, method + f" -> جایگزین ({alt})"
+                    break
+                if cand_month and alt in cand_month:
+                    chosen, method = alt, method + f" -> جایگزین ({alt}) از کل ماه"
+                    break
+        if chosen is None and cand_prod:
+            chosen = max(cand_prod, key=cand_prod.get)
+            method += " -> ایستگاه غالب همان محصول"
+        elif chosen is None and cand_month:
+            chosen = max(cand_month, key=cand_month.get)
+            method += " -> ایستگاه غالب ماه"
+        elif chosen is None:
+            chosen = target
+            method += " (تولیدی برای اپراتور ثبت نشده)"
+        assigned.append(chosen)
+        methods.append(method)
+        fallback_flag.append(chosen != target)
+    d["زیر عملیات"] = assigned
+    d["روش انتساب"] = methods
+    d["انطباق مستقیم با قاعده"] = np.where(fallback_flag, "خیر", "بله")
+    return d
 
 
 # ---------------------------------------------------------------------------
-# گزارش کارایی پرسنل
+# مرحله ۴: تجمیع و امتیازدهی
 # ---------------------------------------------------------------------------
-def load_performance(path: Path) -> pd.DataFrame:
-    df = pd.read_excel(path)
-    df["ماه"] = df["تاریخ شروع ثبت عملکرد"].map(month_of)
-    df["کد"] = df["کد کالا"].map(code_str)
-    df["نام پرسنل"] = df["نام پرسنل"].map(norm)
-    df["کد پرسنلی"] = df["کد پرسنلی"].map(lambda v: code_str(v) if pd.notna(v) else None)
-    df["زیر عملیات"] = df["زیر عملیات"].map(norm)
-    df["مرکز کاری"] = df["مرکز کاری"].map(norm)
-    df["مرکز هزینه"] = df["مرکز هزینه"].map(norm)
-    df["نام کالا"] = df["نام کالا"].map(norm)
-    df["مقدار سالم"] = pd.to_numeric(df["مقدار سالم"], errors="coerce").fillna(0)
-    df["مقدار ضایعات"] = pd.to_numeric(df["مقدار ضایعات"], errors="coerce").fillna(0)
-    return df
-
-
-# ---------------------------------------------------------------------------
-# اطلاعات جامع کیفیت حین تولید
-# ---------------------------------------------------------------------------
-def load_quality(path: Path) -> pd.DataFrame:
-    df = pd.read_excel(path)
-    df["ماه"] = df["تاریخ سفارش"].map(month_of)
-    df["کد"] = df["کد محصول"].map(code_str)
-    df["اپراتور"] = df["اپراتور مسبب ایراد"].map(norm)
-    df["بازرس"] = df["بازرس مسبب ایراد"].map(norm)
-    df["عامل مسبب"] = df["Mعامل مسبب 6"].map(norm)
-    df["فرآیند OPC"] = df["نام فرآیند OPC"].map(norm)
-    df["شرح عیب"] = df["شرح عیب"].map(norm)
-    df["ایستگاه"] = df["ایستگاه"].map(norm)
-    df["تعداد عیب مربوطه"] = pd.to_numeric(df["تعداد عیب مربوطه"], errors="coerce")
-    df["تعداد عیب"] = pd.to_numeric(df["تعداد عیب"], errors="coerce")
+def score_table(df: pd.DataFrame, lookup: dict, bands: pd.DataFrame,
+                groups: pd.DataFrame) -> pd.DataFrame:
+    """اضافه کردن ستون‌های گروه جدول PPM، PPM و امتیاز."""
     df = df.copy()
-    df["تعداد خطا"] = df["تعداد عیب مربوطه"].fillna(df["تعداد عیب"]).fillna(1.0)
-    df.insert(0, "ردیف", range(1, len(df) + 1))
+    df["گروه جدول PPM"] = [ppm_group_for(y, f, lookup) for y, f in
+                           zip(df["زیر عملیات یونیک شده"], df["خانواده محصول"])]
+    ginfo = groups.set_index("گروه")
+    df["عنوان گروه PPM"] = df["گروه جدول PPM"].map(ginfo["عنوان ایستگاه"]).fillna("")
+    df["سهم امتیاز PPM"] = pd.to_numeric(
+        df["گروه جدول PPM"].map(ginfo["سهم امتیاز PPM"]), errors="coerce").fillna(0)
+    df["سهم امتیاز الزامات کیفی"] = pd.to_numeric(
+        df["گروه جدول PPM"].map(ginfo["سهم امتیاز الزامات کیفی"]), errors="coerce").fillna(0)
+    # PPM: اگر تولید همسنگ صفر باشد (ضریب صفر ایستگاه)، خطا نداشته باشد => صفر،
+    # در غیر این صورت بی‌نهایت (بدون امتیاز)
+    df["PPM"] = np.where(
+        df["تولید همسنگ"] > 0,
+        df["تعداد خطا"] / df["تولید همسنگ"].replace(0, np.nan) * 1_000_000,
+        np.where(df["تعداد خطا"] > 0, np.inf, 0.0))
+    df["PPM"] = df["PPM"].round(1)
+
+    scores = []
+    for _, r in df.iterrows():
+        grp = r["گروه جدول PPM"]
+        sub = bands[bands["گروه"] == grp] if grp else bands.iloc[0:0]
+        if grp and r["سهم امتیاز PPM"] == 0:
+            scores.append(np.nan)  # ایستگاه بدون سهم PPM (فقط الزامات کیفی)
+            continue
+        if (r["PPM"] is not None) and (not pd.isna(r["PPM"])) and r["PPM"] <= 0:
+            scores.append(float(r["سهم امتیاز PPM"]))  # بدون خطا => امتیاز کامل PPM
+            continue
+        scores.append(C.ppm_score(r["PPM"], sub))
+    df["امتیاز PPM"] = scores
+    df["میانگین PPM خط (مبنا)"] = df["گروه جدول PPM"].map(
+        ginfo["میانگین PPM مبنا"]) if "میانگین PPM مبنا" in ginfo.columns else np.nan
+    # داده الزامات کیفی در فایل‌ها نیست؛ فرض: تخلفی ثبت نشده => امتیاز کامل
+    df["امتیاز الزامات کیفی (مفروض)"] = df["سهم امتیاز الزامات کیفی"]
+    # ایستگاه‌هایی که سهم PPM ندارند (فقط الزامات کیفی) => نمره قابل محاسبه نیست
+    computable = df["سهم امتیاز PPM"] > 0
+    df["نمره نهایی"] = np.where(computable & df["امتیاز PPM"].notna(),
+                                df["امتیاز PPM"] + df["سهم امتیاز الزامات کیفی"], np.nan)
+    df["درصد امتیاز PPM"] = np.where(
+        computable & df["امتیاز PPM"].notna(),
+        (df["امتیاز PPM"] / df["سهم امتیاز PPM"] * 100).round(1), np.nan)
+    df["ملاحظات"] = np.where(computable, "",
+                             "این ایستگاه فقط امتیاز الزامات کیفی دارد و داده آن در فایل‌ها نیست")
     return df
+
+
+
+# ---------------------------------------------------------------------------
+# برگه جامع: همه اپراتورها × همه ماه‌ها × همه زیرعملیات‌ها در یک جدول
+# ---------------------------------------------------------------------------
+def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
+    """ساخت جدول جامع با سه سطح: زیرعملیات / جمع ماه / جمع کل دوره اپراتور."""
+    det = detail.copy()
+    det["ضریب (وزنی)"] = np.where(det["تولید سالم"] > 0,
+                                  det["تولید همسنگ"] / det["تولید سالم"], np.nan).round(2)
+    det = det.rename(columns={
+        "نام پرسنل": "نام اپراتور",
+        "زیر عملیات یونیک شده": "زیرعملیات",
+        "محصولات": "محصول / خانواده",
+        "خطوط": "خطوط / ایستگاه‌ها",
+        "امتیاز PPM": "امتیاز PPM (از ۵۰)",
+    })
+
+    cols = ["ردیف", "ماه", "کد پرسنلی", "نام اپراتور", "سطح", "زیرعملیات",
+            "محصول / خانواده", "خطوط / ایستگاه‌ها", "تولید سالم", "ضریب (وزنی)",
+            "تولید همسنگ", "تعداد خطا", "تعداد رخداد خطا", "PPM",
+            "گروه جدول PPM", "امتیاز PPM (از ۵۰)", "درصد امتیاز PPM",
+            "امتیاز الزامات کیفی (مفروض)", "نمره نهایی (از ۱۰۰)",
+            "رتبه در ماه", "ملاحظات"]
+
+    def fmt_code(v):
+        """کد پرسنلی را به عددِ بدون اعشار تبدیل می‌کند (در اکسل تمیز نمایش داده شود)."""
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return np.nan
+        try:
+            return int(float(v))
+        except (ValueError, TypeError):
+            return v
+
+    def blank_row(mo, code, name, level, zir, note=""):
+        r = {c: np.nan for c in cols}
+        r.update({"ماه": mo, "کد پرسنلی": code, "نام اپراتور": name,
+                  "سطح": level, "زیرعملیات": zir, "ملاحظات": note})
+        return r
+
+    # رتبه‌بندی اپراتورها در هر ماه بر اساس نمره نهایی
+    ranks = {}
+    for mo, g in summary.groupby("ماه"):
+        gg = g.dropna(subset=["نمره نهایی (با فرض امتیاز کامل الزامات)"]).copy()
+        gg["PPM کل"] = gg["PPM کل"].fillna(0.0)
+        for _, row in gg.iterrows():
+            score = row["نمره نهایی (با فرض امتیاز کامل الزامات)"]
+            ppm = row["PPM کل"]
+            better = ((gg["نمره نهایی (با فرض امتیاز کامل الزامات)"] > score) |
+                      ((gg["نمره نهایی (با فرض امتیاز کامل الزامات)"] == score) &
+                       (gg["PPM کل"] < ppm))).sum()
+            ranks[(mo, row["نام اپراتور"])] = int(better) + 1
+
+    rows = []
+    counter = 0
+    for name in sorted(summary["نام اپراتور"].dropna().unique()):
+        sub_s = summary[summary["نام اپراتور"] == name]
+        months = sorted(sub_s["ماه"].unique())
+        for mo in months:
+            ms = sub_s[sub_s["ماه"] == mo].iloc[0]
+            code = fmt_code(ms["کد پرسنلی"])
+            md = det[(det["نام اپراتور"] == name) & (det["ماه"] == mo)]
+            for _, r in md.iterrows():
+                counter += 1
+                rows.append({
+                    "ردیف": counter, "ماه": mo, "کد پرسنلی": fmt_code(r["کد پرسنلی"]),
+                    "نام اپراتور": name,
+                    "سطح": "زیرعملیات", "زیرعملیات": r["زیرعملیات"],
+                    "محصول / خانواده": r["محصول / خانواده"],
+                    "خطوط / ایستگاه‌ها": r["خطوط / ایستگاه‌ها"],
+                    "تولید سالم": r["تولید سالم"], "ضریب (وزنی)": r["ضریب (وزنی)"],
+                    "تولید همسنگ": r["تولید همسنگ"], "تعداد خطا": r["تعداد خطا"],
+                    "تعداد رخداد خطا": r["تعداد رخداد خطا"], "PPM": r["PPM"],
+                    "گروه جدول PPM": r["گروه جدول PPM"],
+                    "امتیاز PPM (از ۵۰)": r["امتیاز PPM (از ۵۰)"],
+                    "درصد امتیاز PPM": r["درصد امتیاز PPM"],
+                    "امتیاز الزامات کیفی (مفروض)": r["امتیاز الزامات کیفی (مفروض)"],
+                    "نمره نهایی (از ۱۰۰)": r["نمره نهایی"],
+                    "رتبه در ماه": np.nan, "ملاحظات": r["ملاحظات"],
+                })
+            # ردیف جمع ماهانه
+            counter += 1
+            tot = blank_row(mo, code, name, "جمع ماهانه اپراتور",
+                            f"جمع {mo}", ms["ملاحظات"])
+            tot.update({
+                "تولید سالم": ms["تولید سالم"], "تولید همسنگ": ms["تولید همسنگ"],
+                "تعداد خطا": ms["تعداد خطا"], "تعداد رخداد خطا": ms["تعداد رخداد خطا"],
+                "PPM": ms["PPM کل"],
+                "گروه جدول PPM": ms["گروه جدول PPM (غالب)"],
+                "امتیاز PPM (از ۵۰)": ms["امتیاز PPM (میانگین وزنی زیرعملیات‌ها)"],
+                "درصد امتیاز PPM": ms["درصد امتیاز PPM (میانگین وزنی)"],
+                "امتیاز الزامات کیفی (مفروض)": ms["امتیاز الزامات کیفی (مفروض)"],
+                "نمره نهایی (از ۱۰۰)": ms["نمره نهایی (با فرض امتیاز کامل الزامات)"],
+                "رتبه در ماه": ranks.get((mo, name)),
+                "زیرعملیات‌ها": None,
+            })
+            rows.append(tot)
+
+        # ردیف جمع کل دوره اپراتور
+        counter += 1
+        allm = det[det["نام اپراتور"] == name]
+        ham = allm["تولید همسنگ"].sum()
+        err = allm["تعداد خطا"].sum()
+        nz = allm[allm["درصد امتیاز PPM"].notna()]
+        wham = nz["تولید همسنگ"].sum()
+        pct = float((nz["درصد امتیاز PPM"] * nz["تولید همسنگ"]).sum() / wham) if wham > 0 else np.nan
+        vn = allm[allm["نمره نهایی"].notna()]
+        wham2 = vn["تولید همسنگ"].sum()
+        fin = float((vn["نمره نهایی"] * vn["تولید همسنگ"]).sum() / wham2) if wham2 > 0 else np.nan
+        tot_all = blank_row("کل دوره",
+                            fmt_code(sub_s["کد پرسنلی"].dropna().iloc[0])
+                            if sub_s["کد پرسنلی"].notna().any() else "",
+                            name, "جمع کل دوره اپراتور", "جمع کل دوره")
+        tot_all.update({
+            "تولید سالم": allm["تولید سالم"].sum(), "تولید همسنگ": ham,
+            "تعداد خطا": err, "تعداد رخداد خطا": allm["تعداد رخداد خطا"].sum(),
+            "PPM": round(err / ham * 1_000_000, 1) if ham > 0 else np.nan,
+            "گروه جدول PPM": " | ".join(sorted(set(allm["گروه جدول PPM"].dropna()))),
+            "امتیاز PPM (از ۵۰)": round(pct / 100 * 50, 1) if pct == pct else np.nan,
+            "درصد امتیاز PPM": round(pct, 1) if pct == pct else np.nan,
+            "نمره نهایی (از ۱۰۰)": round(fin, 1) if fin == fin else np.nan,
+        })
+        rows.append(tot_all)
+
+    out = pd.DataFrame(rows)[cols]
+    out["کد پرسنلی"] = [fmt_code(v) for v in out["کد پرسنلی"]]
+    return out
+
+def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
+                 cfg: dict) -> dict:
+    bands = cfg["bands"]
+    groups = cfg["groups"]
+
+    # --- تولید تجمیعی در سطح (ماه، اپراتور، زیرعملیات یونیک شده) -------------
+    prod_agg = (prod.groupby(["ماه", "کد پرسنلی", "نام پرسنل", "زیر عملیات یونیک شده"])
+                .agg(تولید_سالم=("مقدار سالم", "sum"),
+                     تولید_همسنگ=("تولید همسنگ", "sum"),
+                     تعداد_ردیف=("مقدار سالم", "size"),
+                     خطوط=("مرکز کاری", lambda s: " | ".join(sorted(set(s.dropna()))[:4])),
+                     خانواده_غالب=("خانواده محصول",
+                                   lambda s: s.value_counts().idxmax() if len(s) else ""),
+                     محصولات=("نام محصول",
+                              lambda s: " | ".join(list(dict.fromkeys(s.dropna()))[:5])))
+                .reset_index())
+
+    # --- خطاها در همان سطح --------------------------------------------------
+    def_agg = (defects.groupby(["ماه", "اپراتور", "زیر عملیات"])
+               .agg(تعداد_خطا=("تعداد خطا", "sum"), تعداد_رخداد=("تعداد خطا", "size"))
+               .reset_index()
+               .rename(columns={"اپراتور": "نام پرسنل", "زیر عملیات": "زیر عملیات یونیک شده"}))
+
+    detail = prod_agg.merge(def_agg, on=["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], how="outer")
+    detail["تولید_سالم"] = detail["تولید_سالم"].fillna(0)
+    detail["تولید_همسنگ"] = detail["تولید_همسنگ"].fillna(0)
+    detail["تعداد_خطا"] = detail["تعداد_خطا"].fillna(0)
+    detail["تعداد_رخداد"] = detail["تعداد_رخداد"].fillna(0)
+    detail = detail.rename(columns={"تولید_همسنگ": "تولید همسنگ",
+                                    "تولید_سالم": "تولید سالم",
+                                    "تعداد_خطا": "تعداد خطا",
+                                    "تعداد_رخداد": "تعداد رخداد خطا"})
+    # خانواده محصول برای انتخاب جدول PPM
+    fam_month = (prod.groupby(["ماه", "نام پرسنل", "زیر عملیات یونیک شده"])["خانواده محصول"]
+                 .agg(lambda s: s.value_counts().idxmax() if len(s) else "نامشخص")
+                 .reset_index().rename(columns={"خانواده محصول": "خانواده محصول"}))
+    detail = detail.merge(fam_month, on=["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], how="left")
+    detail["خانواده محصول"] = detail["خانواده محصول"].fillna(detail["خانواده_غالب"]).fillna("نامشخص")
+
+    detail = score_table(detail, lookup, bands, groups)
+
+    # --- خلاصه ماهانه هر اپراتور -------------------------------------------
+    rows = []
+    for (mo, op), g in detail.groupby(["ماه", "نام پرسنل"]):
+        tot_salim = g["تولید سالم"].sum()
+        tot_ham = g["تولید همسنگ"].sum()
+        tot_err = g["تعداد خطا"].sum()
+        if tot_ham > 0:
+            ppm_total = tot_err / tot_ham * 1_000_000
+        else:
+            ppm_total = np.nan if tot_err > 0 else 0.0
+        # گروه غالب = بیشترین تولید همسنگ
+        if tot_ham > 0:
+            dom = g.loc[g["تولید همسنگ"].idxmax()]
+            grp = dom["گروه جدول PPM"]
+            fam = dom["خانواده محصول"]
+            sub = bands[bands["گروه"] == grp]
+            share_dom = float(pd.to_numeric(
+                groups.set_index("گروه").loc[grp, "سهم امتیاز PPM"], errors="coerce")) \
+                if grp in set(groups["گروه"]) else 0.0
+            if share_dom == 0:
+                ppm_score_total = None
+            elif ppm_total <= 0:
+                ppm_score_total = share_dom
+            else:
+                ppm_score_total = C.ppm_score(round(ppm_total, 1), sub) if sub is not None else None
+        else:
+            grp, fam, ppm_score_total = None, "", None
+        # میانگین وزنیِ «درصد امتیاز PPM» زیرعملیات‌ها (مبنای نمره نهایی)
+        valid = g[g["درصد امتیاز PPM"].notna()]
+        wvalid = valid["تولید همسنگ"].sum()
+        wavg_pct = float((valid["درصد امتیاز PPM"] * valid["تولید همسنگ"]).sum() / wvalid) \
+            if wvalid > 0 else np.nan
+        wavg = round(wavg_pct / 100 * 50, 1) if wavg_pct == wavg_pct else np.nan  # معادل از ۵۰
+        # نمره نهایی میانگین وزنی
+        vn = g[g["نمره نهایی"].notna()]
+        wn = vn["تولید همسنگ"].sum()
+        final_score = float((vn["نمره نهایی"] * vn["تولید همسنگ"]).sum() / wn) if wn > 0 else np.nan
+        # سهمی از تولید که در ایستگاه‌های فقط-الزامات بوده و محاسبه نشده
+        lost_ham = float(g[g["درصد امتیاز PPM"].isna()]["تولید همسنگ"].sum())
+        share_ppm = float(pd.to_numeric(groups.set_index("گروه").loc[grp, "سهم امتیاز PPM"],
+                                        errors="coerce")) if grp in set(groups["گروه"]) else np.nan
+        if tot_ham == 0 and tot_err > 0:
+            note = "خطا ثبت شده اما تولیدی برای این اپراتور در این ماه یافت نشد"
+        elif tot_ham == 0:
+            note = "تولیدی ثبت نشده"
+        elif not share_ppm:  # ایستگاه‌هایی که فقط امتیاز الزامات کیفی دارند
+            note = "این ایستگاه فقط امتیاز الزامات کیفی دارد و داده آن در فایل‌ها نیست"
+        elif not grp:
+            note = "گروه جدول PPM مشخص نشده"
+        elif lost_ham > 0:
+            note = (f"{lost_ham:,.0f} واحد از تولید همسنگ در ایستگاه‌های «فقط الزامات کیفی» "
+                    f"بوده و در نمره نیامده است")
+        else:
+            note = ""
+        share_req = float(pd.to_numeric(
+            groups.set_index("گروه").loc[grp, "سهم امتیاز الزامات کیفی"], errors="coerce")) \
+            if grp in set(groups["گروه"]) else np.nan
+        base_ppm = (pd.to_numeric(groups.set_index("گروه").loc[grp, "میانگین PPM مبنا"],
+                                  errors="coerce")
+                    if (grp in set(groups["گروه"])
+                        and "میانگین PPM مبنا" in groups.columns) else np.nan)
+        rows.append({
+            "ماه": mo,
+            "نام اپراتور": op,
+            "کد پرسنلی": g["کد پرسنلی"].dropna().iloc[0] if g["کد پرسنلی"].notna().any() else "",
+            "تعداد زیرعملیات": int(g["زیر عملیات یونیک شده"].nunique()),
+            "زیرعملیات‌ها": " | ".join(sorted(set(g["زیر عملیات یونیک شده"].dropna()))),
+            "خطوط/ایستگاه‌ها": " | ".join(
+                dict.fromkeys([y.strip() for x in g["خطوط"].dropna()
+                               for y in str(x).split("|") if y.strip()]))[:250],
+            "تولید سالم": tot_salim,
+            "تولید همسنگ": tot_ham,
+            "تعداد خطا": tot_err,
+            "PPM کل": round(ppm_total, 1) if ppm_total == ppm_total else np.nan,
+            "تعداد رخداد خطا": int(g["تعداد رخداد خطا"].sum()),
+            "حجم تولید کافی (≥۵۰۰ همسنگ)": "بله" if tot_ham >= 500 else "خیر",
+            "گروه جدول PPM (غالب)": grp,
+            "خانواده محصول (غالب)": fam,
+            "سهم امتیاز PPM": share_ppm,
+            "میانگین PPM خط (مبنا)": base_ppm,
+            # --- نمره مبنا: میانگین وزنی امتیاز زیرعملیات‌ها (طبق درخواست شما) ---
+            "امتیاز PPM (میانگین وزنی زیرعملیات‌ها)": wavg,
+            "درصد امتیاز PPM (میانگین وزنی)":
+                round(wavg_pct, 1) if wavg_pct == wavg_pct else np.nan,
+            "نمره نهایی (با فرض امتیاز کامل الزامات)":
+                round(final_score, 1) if final_score == final_score else np.nan,
+            # --- نمره کمکی: بر اساس PPM تجمیعی کل ماه ---
+            "امتیاز PPM (از PPM تجمیعی)": ppm_score_total,
+            "درصد امتیاز PPM (تجمیعی)":
+                round(ppm_score_total / share_ppm * 100, 1)
+                if (ppm_score_total is not None and share_ppm and share_ppm > 0) else np.nan,
+            "سهم امتیاز الزامات کیفی": share_req,
+            "امتیاز الزامات کیفی (مفروض)": share_req if share_req else np.nan,
+            "ملاحظات": note,
+        })
+    summary = pd.DataFrame(rows).sort_values(["ماه", "نام اپراتور"])
+    return {"detail": detail, "summary": summary}
+
+
+# ---------------------------------------------------------------------------
+# مرحله ۵: خروجی اکسل
+# ---------------------------------------------------------------------------
+def autosize(ws, df, max_width=60):
+    from openpyxl.utils import get_column_letter
+    for i, col in enumerate(df.columns, start=1):
+        try:
+            values = df[col].astype(str).head(300)
+            width = max([len(str(col))] + [len(v) for v in values]) + 2
+        except Exception:
+            width = 18
+        ws.column_dimensions[get_column_letter(i)].width = min(max(width, 10), max_width)
+
+
+GUIDE_ROWS = [
+    ("فرمول محاسبه", "PPM = (تعداد خطای منتسب به اپراتور ÷ تولید همسنگ) × ۱,۰۰۰,۰۰۰"),
+    ("تولید همسنگ", "جمع(تعداد تولید سالم هر ردیف × ضریب ایستگاه/زیرعملیات از فایل ضریب)"),
+    ("امتیاز PPM", "از جدول PPM با توجه به گروه ایستگاه (۵۰ امتیاز سهم PPM)"),
+    ("امتیاز الزامات کیفی", "داده‌ای در فایل‌ها نیست؛ در ستون‌های «مفروض» امتیاز کامل در نظر گرفته شده"),
+    ("نمره نهایی", "میانگین وزنی امتیاز PPM زیرعملیات‌ها + امتیاز الزامات کیفی "
+                  "(تا زمان ثبت داده الزامات، کامل فرض شده)؛ وزن هر زیرعملیات = تولید همسنگ آن"),
+    ("امتیاز PPM (از PPM تجمیعی)", "فقط برای مقایسه: امتیاز حاصل از PPM کل ماه با جدول ایستگاه غالب"),
+    ("درصد امتیاز PPM", "امتیاز PPM ÷ سهم امتیاز PPM × ۱۰۰ (برای مقایسه ایستگاه‌های مختلف)"),
+    ("انتساب خطا", "هر خطا با توجه به محصول و نوع خطا/فرآیند OPC به یک زیرعملیات نسبت داده می‌شود؛ "
+                   "ستون «روش انتساب» در برگه ریز خطاها علت هر انتخاب را نشان می‌دهد"),
+    ("نکته ۱", "فقط خطاهایی با عامل مسبب «اپراتور» و دارای نام اپراتور محاسبه شده‌اند"),
+    ("نکته ۲", "خطاهای اپراتوری بدون نام در برگه «خطاهای بدون نام اپراتور» آمده تا تکمیل شوند"),
+    ("نکته ۳", "ضریب فقط برای محصول/زیرعملیات‌هایی اعمال شده که در فایل ضریب پیدا شده باشند؛ "
+               "بقیه ضریب ۱ گرفته‌اند (برگه بازبینی نگاشت ضریب)"),
+    ("نکته ۴", "کدهای کالای بدون گروه‌بندی در برگه «کدهای بدون گروه‌بندی» آمده است"),
+]
+
+
+def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
+                 prod: pd.DataFrame, cfg: dict, months: list, path: Path) -> None:
+    detail = report["detail"]
+    summary = report["summary"]
+
+    def style_sheet(ws, df, highlight_col=None, pct_col=None, bold_rows_of=None):
+        from openpyxl.formatting.rule import CellIsRule
+        from openpyxl.styles import Alignment, Font, PatternFill
+        header_fill = PatternFill("solid", fgColor="DDEBF7")
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+        if highlight_col and highlight_col in list(df.columns):
+            from openpyxl.utils import get_column_letter
+            idx = list(df.columns).index(highlight_col) + 1
+            col = get_column_letter(idx)
+            rng = f"{col}2:{col}{ws.max_row}"
+            ws.conditional_formatting.add(
+                rng, CellIsRule(operator="lessThan", formula=["60"],
+                                fill=PatternFill("solid", fgColor="FFC7CE"),
+                                font=Font(color="9C0006")))
+            ws.conditional_formatting.add(
+                rng, CellIsRule(operator="between", formula=["60", "89.99"],
+                                fill=PatternFill("solid", fgColor="FFEB9C"),
+                                font=Font(color="9C6500")))
+        # پررنگ کردن ردیف‌های جمع
+        if bold_rows_of and bold_rows_of in list(df.columns):
+            bold_fill = PatternFill("solid", fgColor="EAF1DD")
+            bold_font = Font(bold=True)
+            j = list(df.columns).index(bold_rows_of) + 1
+            for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+                v = row[j - 1].value
+                if isinstance(v, str) and ("جمع" in v):
+                    for cell in row:
+                        cell.font = bold_font
+                        cell.fill = bold_fill
+        # قالب عددی هزارگان
+        for i, c in enumerate(df.columns, start=1):
+            from openpyxl.utils import get_column_letter
+            if pd.api.types.is_numeric_dtype(df[c]):
+                for row in ws.iter_rows(min_row=2, min_col=i, max_col=i):
+                    for cell in row:
+                        if c in ("کد پرسنلی", "ردیف", "رتبه در ماه", "تعداد زیرعملیات"):
+                            cell.number_format = "0"
+                        elif c.startswith(("PPM", "درصد", "میانگین وزنی", "ضریب")):
+                            cell.number_format = "#,##0.0"
+                        else:
+                            cell.number_format = "#,##0"
+
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+        # --- برگه جامع (اصلی و اول) ---
+        master = build_master(summary, detail)
+        master.to_excel(writer, sheet_name="نمره کیفی جامع", index=False)
+        autosize(writer.sheets["نمره کیفی جامع"], master, max_width=45)
+        style_sheet(writer.sheets["نمره کیفی جامع"], master,
+                    highlight_col="درصد امتیاز PPM", bold_rows_of="سطح")
+
+        # --- خلاصه یک‌خطی هر اپراتور در هر ماه ---
+        summary.to_excel(writer, sheet_name="خلاصه کل دوره", index=False)
+        autosize(writer.sheets["خلاصه کل دوره"], summary)
+        style_sheet(writer.sheets["خلاصه کل دوره"], summary,
+                    highlight_col="درصد امتیاز PPM (میانگین وزنی)")
+
+        # --- ریز خطاها ---
+        dcols = ["ردیف", "ماه", "تاریخ سفارش", "اپراتور", "نام محصول", "خانواده محصول",
+                 "شرح عیب", "فرآیند OPC", "تعداد خطا", "ایستگاه", "زیر عملیات هدف",
+                 "زیر عملیات", "روش انتساب", "انطباق مستقیم با قاعده", "شماره سفارش تولید"]
+        dcols = [c for c in dcols if c in defects.columns]
+        defects[dcols].to_excel(writer, sheet_name="ریز خطاها", index=False)
+        autosize(writer.sheets["ریز خطاها"], defects[dcols])
+
+        # --- خطاهای اپراتوری بدون نام ---
+        ucols = ["ردیف", "ماه", "تاریخ سفارش", "شرح عیب", "فرآیند OPC", "تعداد خطا",
+                 "ایستگاه", "نام محصول", "کد محصول", "شماره سفارش تولید"]
+        ucols = [c for c in ucols if c in unnamed.columns]
+        unnamed[ucols].to_excel(writer, sheet_name="خطاهای بدون نام اپراتور", index=False)
+        autosize(writer.sheets["خطاهای بدون نام اپراتور"], unnamed[ucols])
+
+        # --- میانگین PPM به تفکیک زیرعملیات (ردیابی خط/ایستگاه) ---
+        grp_cols = ["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM",
+                    "میانگین PPM خط (مبنا)"]
+        agg = (detail.groupby(grp_cols)
+               .agg(تعداد_اپراتور=("نام پرسنل", "nunique"),
+                    تولید_سالم=("تولید سالم", "sum"),
+                    تولید_همسنگ=("تولید همسنگ", "sum"),
+                    تعداد_خطا=("تعداد خطا", "sum"))
+               .reset_index())
+        agg["PPM خط"] = np.where(agg["تولید_همسنگ"] > 0,
+                                 (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
+                                 np.nan)
+        agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"])
+        agg.to_excel(writer, sheet_name="میانگین PPM زیرعملیات", index=False)
+        autosize(writer.sheets["میانگین PPM زیرعملیات"], agg)
+
+        # --- بازبینی نگاشت ضریب ---
+        zarib = cfg["zarib"].copy()
+        zarib = zarib.sort_values("مقدار تولید", ascending=False)
+        zarib.to_excel(writer, sheet_name="بازبینی نگاشت ضریب", index=False)
+        autosize(writer.sheets["بازبینی نگاشت ضریب"], zarib)
+
+        # --- بازبینی نگاشت زیرعملیات ---
+        cfg["zir"].to_excel(writer, sheet_name="بازبینی نگاشت زیرعملیات", index=False)
+        autosize(writer.sheets["بازبینی نگاشت زیرعملیات"], cfg["zir"])
+
+        # --- قواعد انتساب خطا و بازبینی عملکرد قواعد ---
+        rule_review = (defects.groupby(["نام محصول", "فرآیند OPC", "شرح عیب",
+                                        "زیر عملیات هدف", "زیر عملیات", "انطباق مستقیم با قاعده"])
+                       .agg(تعداد_رخداد=("تعداد خطا", "size"),
+                            جمع_خطا=("تعداد خطا", "sum"))
+                       .reset_index().sort_values("جمع_خطا", ascending=False))
+        rule_review.to_excel(writer, sheet_name="بازبینی انتساب خطا", index=False)
+        autosize(writer.sheets["بازبینی انتساب خطا"], rule_review)
+
+        cfg["khata"].to_excel(writer, sheet_name="قواعد انتساب خطا", index=False)
+        autosize(writer.sheets["قواعد انتساب خطا"], cfg["khata"])
+
+        cfg["ppm_map"].to_excel(writer, sheet_name="نگاشت جدول PPM", index=False)
+        cfg["groups"].to_excel(writer, sheet_name="گروه‌های جدول PPM", index=False)
+        cfg["bands"].to_excel(writer, sheet_name="بازه‌های PPM", index=False)
+        autosize(writer.sheets["بازه‌های PPM"], cfg["bands"])
+
+        # --- کدهای کالای بدون گروه‌بندی ---
+        cfg["mahsul"].to_excel(writer, sheet_name="کدهای بدون گروه‌بندی", index=False)
+        autosize(writer.sheets["کدهای بدون گروه‌بندی"], cfg["mahsul"])
+
+        for ws in writer.book.worksheets:
+            ws.sheet_view.rightToLeft = True
+            ws.freeze_panes = "A2"
+
+
+# ---------------------------------------------------------------------------
+def main() -> None:
+    month_filter = sys.argv[1] if len(sys.argv) > 1 else None
+
+    print("در حال خواندن داده‌ها ...")
+    perf = C.load_performance(ROOT / C.DATA_FILES["perf"])
+    qual = C.load_quality(ROOT / C.DATA_FILES["quality"])
+    groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
+    ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
+    cfg = load_config()
+    cfg["bands"] = ppm_bands
+    cfg["groups"] = ppm_groups
+    lookup = build_ppm_lookup(cfg)
+
+    prod = prepare_production(perf, groups, cfg)
+    defects = prepare_defects(qual, groups, cfg)
+
+    if month_filter:
+        prod = prod[prod["ماه"] == month_filter]
+        defects = defects[defects["ماه"] == month_filter]
+
+    # شاخص تولید برای انتساب خطا
+    prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"])
+                  ["تولید همسنگ"].sum())
+    defects = attribute_defects(defects, prod_index.to_dict(), load_aliases(cfg))
+
+    report = build_report(prod, defects, lookup, cfg)
+
+    # خطاهای اپراتوری بدون نام اپراتور (برای تکمیل بعدی)
+    unnamed = qual[(qual["عامل مسبب"] == "اپراتور") & qual["اپراتور"].isna()].copy()
+    if month_filter:
+        unnamed = unnamed[unnamed["ماه"] == month_filter]
+
+    months = sorted(report["summary"]["ماه"].dropna().unique())
+    out_path = OUTPUT / ("نمره کیفی.xlsx" if not month_filter else f"نمره کیفی {month_filter.replace('/', '-')}.xlsx")
+    write_output(report, defects, unnamed, prod, cfg, months, out_path)
+
+    print(f"ماه‌ها: {months}")
+    print(f"تعداد ردیف تولید: {len(prod):,}")
+    print(f"تعداد خطاهای منتسب به اپراتور: {len(defects):,} "
+          f"(جمع {defects['تعداد خطا'].sum():.0f})")
+    print(f"خطاهای اپراتوری بدون نام اپراتور: {len(unnamed):,} ردیف")
+    print(f"خروجی: {out_path}")
+
+
+if __name__ == "__main__":
+    main()
