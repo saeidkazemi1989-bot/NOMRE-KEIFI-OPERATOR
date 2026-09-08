@@ -100,6 +100,10 @@ def prepare_production(perf: pd.DataFrame, groups: pd.DataFrame,
     zmap = cfg["zir"]
     key_name = {(r["زیر عملیات"]): r["زیر عملیات یونیک شده"] for _, r in zmap.iterrows()}
     df["زیر عملیات یونیک شده"] = df["زیر عملیات"].map(key_name).fillna(df["زیر عملیات"])
+    # ردیف‌های بدون زیرعملیات یا بدون کد پرسنلی نباید در گروه‌بندی حذف شوند
+    df["زیر عملیات یونیک شده"] = (df["زیر عملیات یونیک شده"].fillna("تعیین‌نشده")
+                                  .replace("", "تعیین‌نشده"))
+    df["کد پرسنلی"] = df["کد پرسنلی"].fillna("")
 
     # --- ضریب: دستی -> (محصول، زیرعملیات) -> (خانواده، زیرعملیات) -> پیش‌فرض ۱ ---
     resolve = build_coef_resolver(cfg, coef)
@@ -334,6 +338,20 @@ def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
     return d
 
 
+
+def snap5(value):
+    """گرد کردن به نزدیک‌ترین مضرب ۵ (مطابق گام‌های جدول امتیاز PPM)."""
+    if value is None:
+        return np.nan
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return np.nan
+    if np.isnan(v):
+        return np.nan
+    return float(int(np.floor(v / 5.0 + 0.5)) * 5)
+
+
 # ---------------------------------------------------------------------------
 # مرحله ۴: تجمیع و امتیازدهی
 # ---------------------------------------------------------------------------
@@ -368,7 +386,7 @@ def score_table(df: pd.DataFrame, lookup: dict, bands: pd.DataFrame,
             scores.append(float(r["سهم امتیاز PPM"]))  # بدون خطا => امتیاز کامل PPM
             continue
         scores.append(C.ppm_score(r["PPM"], sub))
-    df["امتیاز PPM"] = scores
+    df["امتیاز PPM"] = [snap5(v) for v in scores]
     df["میانگین PPM خط (مبنا)"] = df["گروه جدول PPM"].map(
         ginfo["میانگین PPM مبنا"]) if "میانگین PPM مبنا" in ginfo.columns else np.nan
     # داده الزامات کیفی در فایل‌ها نیست؛ فرض: تخلفی ثبت نشده => امتیاز کامل
@@ -436,17 +454,37 @@ def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
             better = ((gg["نمره نهایی (با فرض امتیاز کامل الزامات)"] > score) |
                       ((gg["نمره نهایی (با فرض امتیاز کامل الزامات)"] == score) &
                        (gg["PPM کل"] < ppm))).sum()
-            ranks[(mo, row["نام اپراتور"])] = int(better) + 1
+            ranks[(mo, row["کد پرسنلی"], row["نام اپراتور"])] = int(better) + 1
 
     rows = []
     counter = 0
-    for name in sorted(summary["نام اپراتور"].dropna().unique()):
-        sub_s = summary[summary["نام اپراتور"] == name]
+    # نام‌های تکراری (چند کد پرسنلی) جداگانه می‌آیند
+    dup_names = (summary.groupby("نام اپراتور")["کد پرسنلی"].nunique())
+    dup_names = set(dup_names[dup_names > 1].index)
+    def norm_code(v):
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return ""
+        t = str(v).strip()
+        if t.replace(".", "").isdigit() and t:
+            try:
+                return str(int(float(t)))
+            except ValueError:
+                return t
+        return t
+
+    det["کد پرسنلی"] = [norm_code(v) for v in det["کد پرسنلی"]]
+    keys = sorted({(str(n), norm_code(c)) for n, c in
+                   zip(summary["نام اپراتور"], summary["کد پرسنلی"])
+                   if isinstance(n, str) and n.strip()})
+    for name, code_str_v in keys:
+        sub_s = summary[(summary["نام اپراتور"] == name) &
+                        (summary["کد پرسنلی"].astype(str) == code_str_v)]
+        code = fmt_code(code_str_v)
         months = sorted(sub_s["ماه"].unique())
         for mo in months:
             ms = sub_s[sub_s["ماه"] == mo].iloc[0]
-            code = fmt_code(ms["کد پرسنلی"])
-            md = det[(det["نام اپراتور"] == name) & (det["ماه"] == mo)]
+            md = det[(det["نام اپراتور"] == name) & (det["ماه"] == mo) &
+                     (det["کد پرسنلی"].astype(str) == str(code_str_v))]
             for _, r in md.iterrows():
                 counter += 1
                 rows.append({
@@ -465,7 +503,9 @@ def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
                     "درصد امتیاز PPM": r["درصد امتیاز PPM"],
                     "امتیاز الزامات کیفی (مفروض)": r["امتیاز الزامات کیفی (مفروض)"],
                     "نمره نهایی (از ۱۰۰)": r["نمره نهایی"],
-                    "رتبه در ماه": np.nan, "ملاحظات": r["ملاحظات"],
+                    "رتبه در ماه": np.nan,
+                    "ملاحظات": r["ملاحظات"] if str(r.get("خطای هم‌نام", "")).strip() == ""
+                    else (str(r["ملاحظات"]) + " | " + str(r["خطای هم‌نام"])).strip(" |"),
                 })
             # ردیف جمع ماهانه
             counter += 1
@@ -480,34 +520,44 @@ def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
                 "درصد امتیاز PPM": ms["درصد امتیاز PPM (میانگین وزنی)"],
                 "امتیاز الزامات کیفی (مفروض)": ms["امتیاز الزامات کیفی (مفروض)"],
                 "نمره نهایی (از ۱۰۰)": ms["نمره نهایی (با فرض امتیاز کامل الزامات)"],
-                "رتبه در ماه": ranks.get((mo, name)),
+                "رتبه در ماه": ranks.get((mo, code_str_v, name)),
                 "زیرعملیات‌ها": None,
             })
             rows.append(tot)
 
         # ردیف جمع کل دوره اپراتور
         counter += 1
-        allm = det[det["نام اپراتور"] == name]
+        allm = det[(det["نام اپراتور"] == name) &
+                   (det["کد پرسنلی"].astype(str) == str(code_str_v))]
         ham = allm["تولید همسنگ"].sum()
         err = allm["تعداد خطا"].sum()
         nz = allm[allm["درصد امتیاز PPM"].notna()]
         wham = nz["تولید همسنگ"].sum()
-        pct = float((nz["درصد امتیاز PPM"] * nz["تولید همسنگ"]).sum() / wham) if wham > 0 else np.nan
+        pct_raw = float((nz["درصد امتیاز PPM"] * nz["تولید همسنگ"]).sum() / wham) if wham > 0 else np.nan
+        pct = snap5(pct_raw / 100 * 50) / 50 * 100 if pct_raw == pct_raw else np.nan
         vn = allm[allm["نمره نهایی"].notna()]
         wham2 = vn["تولید همسنگ"].sum()
         fin = float((vn["نمره نهایی"] * vn["تولید همسنگ"]).sum() / wham2) if wham2 > 0 else np.nan
-        tot_all = blank_row("کل دوره",
-                            fmt_code(sub_s["کد پرسنلی"].dropna().iloc[0])
-                            if sub_s["کد پرسنلی"].notna().any() else "",
-                            name, "جمع کل دوره اپراتور", "جمع کل دوره")
+        warn = ""
+        if not str(code_str_v).strip():
+            warn = "کد پرسنلی این نفر در فایل کارایی ثبت نشده است"
+        elif name in dup_names:
+            codes = sorted(set(summary.loc[summary["نام اپراتور"] == name, "کد پرسنلی"]
+                               .astype(str))) 
+            warn = ("هشدار: این نام با چند کد پرسنلی ثبت شده ("
+                    + "، ".join(c for c in codes if c) + ")؛ "
+                    "خطاهای فایل کیفیت فقط با نام ثبت شده‌اند و ممکن است "
+                    "between این دو نفر جابه‌جا شده باشد".replace("between", "بین"))
+        tot_all = blank_row("کل دوره", code, name,
+                            "جمع کل دوره اپراتور", "جمع کل دوره", warn)
         tot_all.update({
             "تولید سالم": allm["تولید سالم"].sum(), "تولید همسنگ": ham,
             "تعداد خطا": err, "تعداد رخداد خطا": allm["تعداد رخداد خطا"].sum(),
             "PPM": round(err / ham * 1_000_000, 1) if ham > 0 else np.nan,
             "گروه جدول PPM": " | ".join(sorted(set(allm["گروه جدول PPM"].dropna()))),
-            "امتیاز PPM (از ۵۰)": round(pct / 100 * 50, 1) if pct == pct else np.nan,
+            "امتیاز PPM (از ۵۰)": snap5(pct / 100 * 50) if pct == pct else np.nan,
             "درصد امتیاز PPM": round(pct, 1) if pct == pct else np.nan,
-            "نمره نهایی (از ۱۰۰)": round(fin, 1) if fin == fin else np.nan,
+            "نمره نهایی (از ۱۰۰)": snap5(fin),
         })
         rows.append(tot_all)
 
@@ -521,7 +571,8 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
     groups = cfg["groups"]
 
     # --- تولید تجمیعی در سطح (ماه، اپراتور، زیرعملیات یونیک شده) -------------
-    prod_agg = (prod.groupby(["ماه", "کد پرسنلی", "نام پرسنل", "زیر عملیات یونیک شده"])
+    prod_agg = (prod.groupby(["ماه", "کد پرسنلی", "نام پرسنل", "زیر عملیات یونیک شده"],
+                            dropna=False)
                 .agg(تولید_سالم=("مقدار سالم", "sum"),
                      تولید_همسنگ=("تولید همسنگ", "sum"),
                      تعداد_ردیف=("مقدار سالم", "size"),
@@ -547,8 +598,32 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
                                     "تولید_سالم": "تولید سالم",
                                     "تعداد_خطا": "تعداد خطا",
                                     "تعداد_رخداد": "تعداد رخداد خطا"})
+    # کد پرسنلیِ ردیف‌هایی که فقط خطا دارند (تولیدی در آن ماه ندارند) از
+    # کدِ همان نفر در ماه‌های دیگر پر می‌شود تا دو ردیف جدا ساخته نشود
+    code_by_name = (prod[prod["کد پرسنلی"].astype(str).str.strip() != ""]
+                    .groupby("نام پرسنل")["کد پرسنلی"]
+                    .agg(lambda v: v.value_counts().idxmax()))
+    detail["کد پرسنلی"] = (detail["کد پرسنلی"]
+                           .fillna(detail["نام پرسنل"].map(code_by_name))
+                           .fillna(""))
+    detail["کد پرسنلی"] = [str(int(float(c))) if str(c).replace(".", "").isdigit() and str(c).strip()
+                           else "" for c in detail["کد پرسنلی"]]
+
+    # هم‌نام‌ها: خطا فقط یک‌بار حساب می‌شود (به کدِ با تولید بیشتر همان ماه)
+    detail["خطای هم‌نام"] = ""
+    dup_key = ["ماه", "نام پرسنل", "زیر عملیات یونیک شده"]
+    for _, idx in detail[detail.duplicated(subset=dup_key, keep=False)].groupby(dup_key).groups.items():
+        g = detail.loc[list(idx)]
+        if g["تعداد خطا"].sum() <= 0:
+            continue
+        keep = g["تولید همسنگ"].idxmax() if g["تولید همسنگ"].max() > 0 else g.index[0]
+        for i in g.index:
+            if i != keep:
+                detail.loc[i, "تعداد خطا"] = 0
+                detail.loc[i, "تعداد رخداد خطا"] = 0
+        detail.loc[keep, "خطای هم‌نام"] = "بله (نام تکراری؛ خطا فقط یک‌بار لحاظ شده)"
     # خانواده محصول برای انتخاب جدول PPM
-    fam_month = (prod.groupby(["ماه", "نام پرسنل", "زیر عملیات یونیک شده"])["خانواده محصول"]
+    fam_month = (prod.groupby(["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], dropna=False)["خانواده محصول"]
                  .agg(lambda s: s.value_counts().idxmax() if len(s) else "نامشخص")
                  .reset_index().rename(columns={"خانواده محصول": "خانواده محصول"}))
     detail = detail.merge(fam_month, on=["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], how="left")
@@ -573,14 +648,15 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
                                          "درصد تولید با ضریب واقعی": coef_cover(d)}),
                     include_groups=False)
              .reset_index())
-    extra = extra.drop(columns=["کد پرسنلی"], errors="ignore")
-    detail = detail.merge(extra, on=["ماه", "نام پرسنل", "زیر عملیات یونیک شده"], how="left")
+    # کلید باید شامل کد پرسنلی باشد وگرنه دو نفرِ هم‌نام با هم ادغام می‌شوند
+    detail = detail.merge(extra, on=keys, how="left")
 
     detail = score_table(detail, lookup, bands, groups)
 
     # --- خلاصه ماهانه هر اپراتور -------------------------------------------
     rows = []
-    for (mo, op), g in detail.groupby(["ماه", "نام پرسنل"]):
+    for (mo, code_v, op), g in detail.groupby(["ماه", "کد پرسنلی", "نام پرسنل"],
+                                              dropna=False):  # نام‌های تکراری جدا می‌مانند
         tot_salim = g["تولید سالم"].sum()
         tot_ham = g["تولید همسنگ"].sum()
         tot_err = g["تعداد خطا"].sum()
@@ -610,7 +686,8 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
         wvalid = valid["تولید همسنگ"].sum()
         wavg_pct = float((valid["درصد امتیاز PPM"] * valid["تولید همسنگ"]).sum() / wvalid) \
             if wvalid > 0 else np.nan
-        wavg = round(wavg_pct / 100 * 50, 1) if wavg_pct == wavg_pct else np.nan  # معادل از ۵۰
+        # امتیاز میانگین وزنی (از ۵۰) — گرد شده به نزدیک‌ترین مضرب ۵
+        wavg = snap5(wavg_pct / 100 * 50) if wavg_pct == wavg_pct else np.nan
         # نمره نهایی میانگین وزنی
         vn = g[g["نمره نهایی"].notna()]
         wn = vn["تولید همسنگ"].sum()
@@ -642,7 +719,7 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
         rows.append({
             "ماه": mo,
             "نام اپراتور": op,
-            "کد پرسنلی": g["کد پرسنلی"].dropna().iloc[0] if g["کد پرسنلی"].notna().any() else "",
+            "کد پرسنلی": code_v if pd.notna(code_v) else "",
             "تعداد زیرعملیات": int(g["زیر عملیات یونیک شده"].nunique()),
             "زیرعملیات‌ها": " | ".join(sorted(set(g["زیر عملیات یونیک شده"].dropna()))),
             "خطوط/ایستگاه‌ها": " | ".join(
@@ -661,9 +738,9 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
             # --- نمره مبنا: میانگین وزنی امتیاز زیرعملیات‌ها (طبق درخواست شما) ---
             "امتیاز PPM (میانگین وزنی زیرعملیات‌ها)": wavg,
             "درصد امتیاز PPM (میانگین وزنی)":
-                round(wavg_pct, 1) if wavg_pct == wavg_pct else np.nan,
-            "نمره نهایی (با فرض امتیاز کامل الزامات)":
-                round(final_score, 1) if final_score == final_score else np.nan,
+                round(wavg / share_ppm * 100, 1)
+                if (wavg == wavg and share_ppm and share_ppm > 0) else np.nan,
+            "نمره نهایی (با فرض امتیاز کامل الزامات)": snap5(final_score),
             # --- نمره کمکی: بر اساس PPM تجمیعی کل ماه ---
             "امتیاز PPM (از PPM تجمیعی)": ppm_score_total,
             "درصد امتیاز PPM (تجمیعی)":
@@ -1007,8 +1084,8 @@ def main() -> None:
         defects = defects[defects["ماه"] == month_filter]
 
     # شاخص تولید برای انتساب خطا
-    prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"])
-                  ["تولید همسنگ"].sum())
+    prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"],
+                               dropna=False)["تولید همسنگ"].sum())
     defects = attribute_defects(defects, prod_index.to_dict(), load_aliases(cfg))
 
     report = build_report(prod, defects, lookup, cfg)
