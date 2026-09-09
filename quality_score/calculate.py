@@ -377,6 +377,52 @@ def load_aliases(cfg: dict) -> dict:
             for _, r in df.iterrows()}
 
 
+def load_name_aliases() -> dict:
+    """نگاشت نام‌های اشتباهِ ثبت‌شده به نام درست: config/alias_names.csv.
+
+    نمونه: «سمیه رحیمی کرد خوردی» که بچه‌ها اشتباه ثبت کرده‌اند و همان
+    «سمیه رحیمی» است (بازرس SMD/AOI).
+    """
+    path = CONFIG / "alias_names.csv"
+    if not path.exists():
+        return {}
+    df = pd.read_csv(path, dtype=str).fillna("")
+    out = {}
+    for _, r in df.iterrows():
+        bad, good = C.norm(r.get("نام ثبت‌شده")), C.norm(r.get("نام درست"))
+        if bad and good:
+            out[bad] = good
+    return out
+
+
+def apply_name_aliases(qual: pd.DataFrame, aliases: dict) -> pd.DataFrame:
+    """اعمال نگاشت نام‌ها روی ستون‌های «اپراتور» و «بازرس» فایل کیفیت.
+
+    ردیف‌های اصلاح‌شده در ستون «اصلاح نام (alias)» ثبت می‌شوند تا در برگه
+    «ریز خطاها» قابل ردیابی باشند.
+    """
+    if not aliases:
+        return qual
+    qual = qual.copy()
+    tag_col = "اصلاح نام (alias)"
+    qual[tag_col] = ""
+    n_fixed = 0
+    for col in ("اپراتور", "بازرس"):
+        m = qual[col].notna() & qual[col].isin(aliases)
+        if not m.any():
+            continue
+        for i in qual.index[m]:
+            old = qual.at[i, col]
+            tag = f"{col}: {old} → {aliases[old]}"
+            prev = str(qual.at[i, tag_col]).strip()
+            qual.at[i, tag_col] = f"{prev} | {tag}" if prev else tag
+            qual.at[i, col] = aliases[old]
+            n_fixed += 1
+    if n_fixed:
+        print(f"اصلاح نام‌های اشتباه ثبت‌شده (alias_names.csv): {n_fixed} ردیف")
+    return qual
+
+
 def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
                       aliases: dict) -> pd.DataFrame:
     """انتساب هر خطا به یکی از زیرعملیات‌های واقعی اپراتور در همان ماه.
@@ -1004,7 +1050,9 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                     highlight_col="درصد امتیاز PPM (میانگین وزنی)")
 
         # --- ریز خطاها ---
-        dcols = ["ردیف", "ماه", "نقش در خطا", "عامل مسبب", "تاریخ سفارش", "اپراتور", "بازرس", "خط (از فایل بازرس)",
+        dcols = ["ردیف", "ماه", "نقش در خطا", "عامل مسبب", "تاریخ سفارش", "اپراتور", "بازرس",
+                 "اصلاح نام (alias)",
+                 "خط (از فایل بازرس)",
                  "فرآیند (از فایل بازرس)", "منبع تشخیص خط", "نام محصول", "خانواده محصول",
                  "گروه محصول نهایی", "برنچ", "شرح عیب", "فرآیند OPC", "تعداد عیب",
                  "تعداد عیب مربوطه", "تعداد خطا", "ایستگاه", "زیر عملیات هدف",
@@ -1278,6 +1326,8 @@ def main() -> None:
     print(f"ردیف‌های تکراریِ فایل کیفیت: {len(dup_rows):,} ردیف درگیر | "
           f"{dup_extra:,} ردیف اضافی حذف شد")
     qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
+    # اصلاح نام‌های اشتباه ثبت‌شده (مثل «سمیه رحیمی کرد خوردی» → «سمیه رحیمی»)
+    qual = apply_name_aliases(qual, load_name_aliases())
     groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
     ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
     insp = C.load_inspectors(ROOT / C.DATA_FILES["insp"])
