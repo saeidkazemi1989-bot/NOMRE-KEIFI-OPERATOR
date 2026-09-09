@@ -1035,15 +1035,25 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                         else:
                             cell.number_format = "#,##0"
 
+    print(f"در حال نوشتن فایل اکسل ({path.name}) — ۱۷ برگه؛ چند دقیقه طول می‌کشد ...", flush=True)
+    _sheet_no = [0]
+
+    def _sheet_done(name: str) -> None:
+        """گزارش پیشرفت برگه‌به‌برگه تا معلوم باشد برنامه زنده است."""
+        _sheet_no[0] += 1
+        print(f"  برگه {_sheet_no[0]}/۱۷: {name}", flush=True)
+
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
         # --- برگه جامع (اصلی و اول) ---
         master = build_master(summary, detail)
+        _sheet_done("نمره کیفی جامع")
         master.to_excel(writer, sheet_name="نمره کیفی جامع", index=False)
         autosize(writer.sheets["نمره کیفی جامع"], master, max_width=45)
         style_sheet(writer.sheets["نمره کیفی جامع"], master,
                     highlight_col="درصد امتیاز PPM", bold_rows_of="سطح")
 
         # --- خلاصه یک‌خطی هر اپراتور در هر ماه ---
+        _sheet_done("خلاصه کل دوره")
         summary.to_excel(writer, sheet_name="خلاصه کل دوره", index=False)
         autosize(writer.sheets["خلاصه کل دوره"], summary)
         style_sheet(writer.sheets["خلاصه کل دوره"], summary,
@@ -1059,6 +1069,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                  "زیر عملیات", "روش انتساب", "انطباق مستقیم با قاعده",
                  "تطابق با خط بازرس", "کد قطعه", "نام قطعه", "قطعه SMD؟", "شماره سفارش تولید"]
         dcols = [c for c in dcols if c in defects.columns]
+        _sheet_done("ریز خطاها")
         defects[dcols].to_excel(writer, sheet_name="ریز خطاها", index=False)
         autosize(writer.sheets["ریز خطاها"], defects[dcols])
 
@@ -1073,6 +1084,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             cols = [c for c in cols if c in rep.columns]
             rep = rep[cols].sort_values(["شماره سفارش تولید", "شرح عیب", "ردیف"]
                                         if "شماره سفارش تولید" in rep.columns else ["ردیف"])
+            _sheet_done("تکراری‌های فایل کیفیت")
             rep.to_excel(writer, sheet_name="تکراری‌های فایل کیفیت", index=False)
             autosize(writer.sheets["تکراری‌های فایل کیفیت"], rep, max_width=40)
             style_sheet(writer.sheets["تکراری‌های فایل کیفیت"], rep)
@@ -1089,6 +1101,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                 tot_b = (bz.groupby(["نام بازرس"] if "نام بازرس" in bz.columns else ["اپراتور"])
                          .agg(**{"تعداد رخداد": ("تعداد خطا", "size"),
                                  "تعداد خطا": ("تعداد خطا", "sum")}).reset_index())
+                _sheet_done("عیوب بازرسان")
                 g.to_excel(writer, sheet_name="عیوب بازرسان", index=False)
                 autosize(writer.sheets["عیوب بازرسان"], g, max_width=38)
                 style_sheet(writer.sheets["عیوب بازرسان"], g)
@@ -1097,6 +1110,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         ucols = ["ردیف", "ماه", "تاریخ سفارش", "شرح عیب", "فرآیند OPC", "تعداد خطا",
                  "ایستگاه", "نام محصول", "کد محصول", "شماره سفارش تولید"]
         ucols = [c for c in ucols if c in unnamed.columns]
+        _sheet_done("خطاهای بدون نام اپراتور")
         unnamed[ucols].to_excel(writer, sheet_name="خطاهای بدون نام اپراتور", index=False)
         autosize(writer.sheets["خطاهای بدون نام اپراتور"], unnamed[ucols])
 
@@ -1117,6 +1131,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             tot_line["تعداد_اپراتور"] = np.nan
             lg = pd.concat([tot_line, lg], ignore_index=True)
             lg = lg.sort_values(["ماه", "جمع_خطا"], ascending=[True, False])
+            _sheet_done("عیوب بر اساس خط")
             lg.to_excel(writer, sheet_name="عیوب بر اساس خط", index=False)
             autosize(writer.sheets["عیوب بر اساس خط"], lg)
 
@@ -1162,6 +1177,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"],
                               key=lambda c: c.map(
                                   lambda v: 0 if v == "کل دوره" else 1) if c.name == "ماه" else c)
+        _sheet_done("میانگین PPM زیرعملیات")
         agg.to_excel(writer, sheet_name="میانگین PPM زیرعملیات", index=False)
         autosize(writer.sheets["میانگین PPM زیرعملیات"], agg)
 
@@ -1178,6 +1194,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         pz["زیر عملیات یونیک شده (اصلاحی - اختیاری)"] = ""
         pz = pz[["زیر عملیات", "زیر عملیات یونیک شده", "زیر عملیات یونیک شده (اصلاحی - اختیاری)",
                  "منبع", "تعداد_ردیف", "تعداد_نفر", "جمع_تولید", "مراکز_کاری", "محصولات"]]
+        _sheet_done("فهرست زیرعملیات‌ها")
         pz.to_excel(writer, sheet_name="فهرست زیرعملیات‌ها", index=False)
         autosize(writer.sheets["فهرست زیرعملیات‌ها"], pz, max_width=45)
         style_sheet(writer.sheets["فهرست زیرعملیات‌ها"], pz)
@@ -1185,10 +1202,12 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         # --- بازبینی نگاشت ضریب ---
         zarib = cfg["zarib"].copy()
         zarib = zarib.sort_values("مقدار تولید", ascending=False)
+        _sheet_done("بازبینی نگاشت ضریب")
         zarib.to_excel(writer, sheet_name="بازبینی نگاشت ضریب", index=False)
         autosize(writer.sheets["بازبینی نگاشت ضریب"], zarib)
 
         # --- بازبینی نگاشت زیرعملیات ---
+        _sheet_done("بازبینی نگاشت زیرعملیات")
         cfg["zir"].to_excel(writer, sheet_name="بازبینی نگاشت زیرعملیات", index=False)
         autosize(writer.sheets["بازبینی نگاشت زیرعملیات"], cfg["zir"])
 
@@ -1198,24 +1217,32 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                        .agg(تعداد_رخداد=("تعداد خطا", "size"),
                             جمع_خطا=("تعداد خطا", "sum"))
                        .reset_index().sort_values("جمع_خطا", ascending=False))
+        _sheet_done("بازبینی انتساب خطا")
         rule_review.to_excel(writer, sheet_name="بازبینی انتساب خطا", index=False)
         autosize(writer.sheets["بازبینی انتساب خطا"], rule_review)
 
+        _sheet_done("قواعد انتساب خطا")
         cfg["khata"].to_excel(writer, sheet_name="قواعد انتساب خطا", index=False)
         autosize(writer.sheets["قواعد انتساب خطا"], cfg["khata"])
 
+        _sheet_done("نگاشت جدول PPM")
         cfg["ppm_map"].to_excel(writer, sheet_name="نگاشت جدول PPM", index=False)
+        _sheet_done("گروه‌های جدول PPM")
         cfg["groups"].to_excel(writer, sheet_name="گروه‌های جدول PPM", index=False)
+        _sheet_done("بازه‌های PPM")
         cfg["bands"].to_excel(writer, sheet_name="بازه‌های PPM", index=False)
         autosize(writer.sheets["بازه‌های PPM"], cfg["bands"])
 
         # --- کدهای کالای بدون گروه‌بندی ---
+        _sheet_done("کدهای بدون گروه‌بندی")
         cfg["mahsul"].to_excel(writer, sheet_name="کدهای بدون گروه‌بندی", index=False)
         autosize(writer.sheets["کدهای بدون گروه‌بندی"], cfg["mahsul"])
 
         for ws in writer.book.worksheets:
             ws.sheet_view.rightToLeft = True
             ws.freeze_panes = "A2"
+
+    print("فایل اکسل ذخیره شد ✓", flush=True)
 
 
 
@@ -1358,10 +1385,12 @@ def main() -> None:
         defects = defects[defects["ماه"] == month_filter]
 
     # شاخص تولید برای انتساب خطا
+    print("انتساب خطاها به زیرعملیات‌ها ...", flush=True)
     prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"],
                                dropna=False)["تولید همسنگ"].sum())
     defects = attribute_defects(defects, prod_index.to_dict(), load_aliases(cfg))
 
+    print("محاسبه گزارش و امتیازها (چند دقیقه طول می‌کشد) ...", flush=True)
     report = build_report(prod, defects, lookup, cfg)
 
     # خطاهایی که باید تکمیل شوند:
@@ -1375,13 +1404,15 @@ def main() -> None:
 
     months = sorted(report["summary"]["ماه"].dropna().unique())
     out_path = OUTPUT / ("نمره کیفی.xlsx" if not month_filter else f"نمره کیفی {month_filter.replace('/', '-')}.xlsx")
-    write_output(report, defects, unnamed, prod, cfg, months, out_path, dup_rows)
 
+    # خلاصهٔ اعداد پیش از نوشتن فایل اکسل چاپ می‌شود تا معلوم باشد برنامه زنده است
     print(f"ماه‌ها: {months}")
     print(f"تعداد ردیف تولید: {len(prod):,}")
     print(f"تعداد خطاهای منتسب به اپراتور: {len(defects):,} "
           f"(جمع {defects['تعداد خطا'].sum():.0f})")
     print(f"خطاهای اپراتوری بدون نام (نه اپراتور دارد نه بازرس): {len(unnamed):,} ردیف")
+
+    write_output(report, defects, unnamed, prod, cfg, months, out_path, dup_rows)
     write_fill_templates(prod, cfg, OUTPUT)
     print(f"خروجی: {out_path}")
 
