@@ -29,7 +29,11 @@ def _find_quality_score_dir() -> Path:
 QS = _find_quality_score_dir()
 sys.path.insert(0, str(QS))
 
-import common as C  # noqa: E402
+# نکته: ایمپورت‌های زیر داینامیک هستند (پوشه quality_score بالا به sys.path
+# اضافه شده)؛ Pylance آن‌ها را با «python.analysis.extraPaths» در
+# .vscode/settings.json پیدا می‌کند و # type: ignore هم برای حالت بدون
+# تنظیمات است. این فقط هشدار ویرایشگر است و اجرا را خراب نمی‌کند.
+import common as C  # type: ignore  # noqa: E402
 
 C.setup_utf8_console()
 
@@ -48,7 +52,7 @@ month = sys.argv[1] if len(sys.argv) > 1 else None
 print("=" * 60)
 print("پوشه داده:", ROOT)
 print("مرحله ۱ از ۲: ساخت/به‌روزرسانی فایل‌های نگاشت ...")
-import build_mappings  # noqa: E402
+import build_mappings  # type: ignore  # noqa: E402
 
 try:
     build_mappings.main()
@@ -63,7 +67,7 @@ if month:
     sys.argv = ["calculate.py", month]
 else:
     sys.argv = ["calculate.py"]
-import calculate  # noqa: E402
+import calculate  # type: ignore  # noqa: E402
 
 calculate.main()
 print("=" * 60)
