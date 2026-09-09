@@ -134,15 +134,88 @@ def load_product_groups(path: Path) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 # زیرعملیات یونیک شده
 # ---------------------------------------------------------------------------
+def _sheet_with_zir(path: Path) -> pd.DataFrame:
+    """پیدا کردن شیتی که واقعاً نگاشت زیرعملیات را دارد.
+
+    فایل ممکن است چند شیت داشته باشد و ترتیب/نام آن‌ها عوض شود؛ برای همین شیت
+    درست بر اساس نام ستون‌ها تشخیص داده می‌شود (نه شماره یا نام شیت).
+    """
+    xl = pd.ExcelFile(path)
+    for sh in xl.sheet_names:
+        d = pd.read_excel(xl, sh)
+        cols = [str(c).strip() for c in d.columns]
+        if "زیر عملیات یونیک شده" in cols and "زیر عملیات" in cols:
+            return d, sh
+    raise ValueError(f"هیچ شیتی با ستون‌های «زیر عملیات»/«زیر عملیات یونیک شده» در {path} یافت نشد")
+
+
 def load_zir_map(path: Path) -> pd.DataFrame:
-    raw = pd.read_excel(path)
-    raw = raw.rename(columns={raw.columns[0]: "زیر عملیات",
-                              raw.columns[1]: "زیر عملیات یونیک شده",
-                              raw.columns[2]: "کد کالا"})
+    raw, sheet = _sheet_with_zir(path)
+    ren = {}
+    for c in raw.columns:
+        t = str(c).strip()
+        if t == "زیر عملیات":
+            ren[c] = "زیر عملیات"
+        elif t == "زیر عملیات یونیک شده":
+            ren[c] = "زیر عملیات یونیک شده"
+        elif t == "کد کالا":
+            ren[c] = "کد کالا"
+        elif t == "خانواده محصول":
+            ren[c] = "خانواده زیرعملیات"
+    raw = raw.rename(columns=ren)
     raw["زیر عملیات"] = raw["زیر عملیات"].map(norm)
     raw["زیر عملیات یونیک شده"] = raw["زیر عملیات یونیک شده"].map(norm)
-    raw["کد"] = raw["کد کالا"].map(code_str)
-    return raw[["زیر عملیات", "زیر عملیات یونیک شده", "کد"]]
+    raw["کد"] = raw.get("کد کالا", "").map(code_str)
+    if "خانواده زیرعملیات" not in raw.columns:
+        raw["خانواده زیرعملیات"] = ""
+    return raw[["زیر عملیات", "زیر عملیات یونیک شده", "کد", "خانواده زیرعملیات"]]
+
+
+def load_family_maps(path: Path) -> tuple:
+    """(کد کالا -> خانواده، نام محصول ترکیبی -> خانواده)
+
+    از همان شیت نگاشت زیرعملیات گرفته می‌شود؛ مبنای تفکیکِ CLUSTER و NODE.
+    """
+    raw, _ = _sheet_with_zir(path)
+    cols = {str(c).strip(): c for c in raw.columns}
+    by_code, by_name = {}, {}
+    if "کد کالا" not in cols or "خانواده محصول" not in cols:
+        return by_code, by_name
+    for _, r in raw.iterrows():
+        fam = str(r[cols["خانواده محصول"]] or "").strip()
+        if not fam:
+            continue
+        code = code_str(r[cols["کد کالا"]])
+        if code:
+            by_code[code] = fam
+        if "نام محصول ترکیبی" in cols:
+            nm = str(r[cols["نام محصول ترکیبی"]] or "").strip()
+            if nm:
+                by_name[nm] = fam
+    return by_code, by_name
+
+
+def resolve_family(code, khanevadeh, name, by_code: dict, by_name: dict) -> str:
+    """تعیین خانواده (CLUSTER/NODE/...) به صورت لایه‌لایه.
+
+    ۱) کد کالا در شیت نگاشت زیرعملیات
+    ۲) نام خانوادهٔ گروه‌بندی محصول (مثل «ICN1 207»)
+    ۳) حدس از نام محصول (جلوآمپر -> CLUSTER، NBCM/SBM/BCMI -> NODE، کلید -> SWITCH)
+    """
+    fam = by_code.get(str(code or "").strip(), "")
+    if fam:
+        return fam
+    fam = by_name.get(str(khanevadeh or "").strip(), "")
+    if fam:
+        return fam
+    n = str(name or "")
+    if "جلوآمپر" in n or "ICN" in n or "IPD" in n:
+        return "Cluster Instrument"
+    if any(k in n for k in ("NBCM", "SBM", "BCMI")):
+        return "Nodes"
+    if "کلید" in n:
+        return "Switch"
+    return ""
 
 
 # ---------------------------------------------------------------------------
