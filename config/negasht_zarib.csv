@@ -45,8 +45,8 @@ ECU S4 4coil,Leakage test + VC,ECU مونتاژی,EMS-توسعه و نگاشت �
 سنسور ABS عقب راست 405 و سمند یوفین - دیسکی,Labling + Packaging,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,31655.0,25
 ICN1 TARA,Machine Assembly,ICN1 TARA,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,31570.0,103
 انژکتور بنزین EF7,QV + Packaging,انژکتور بنزین,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,31260.0,6
-SBM SOREN,Programing,SBM,Nodes,خانواده,2.0,,خانواده «Nodes» + زیرعملیات (دقیق),30366.0,141
 SBM SOREN,قاب گذاری,SBM,Nodes,خانواده,2.0,,خانواده «Nodes» + زیرعملیات (دقیق),30366.0,141
+SBM SOREN,Programing,SBM,Nodes,خانواده,2.0,,خانواده «Nodes» + زیرعملیات (دقیق),30366.0,141
 سنسور ABS عقب چپ 405 و سمند یوفین - دیسکی,Labling + Packaging,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,29100.0,27
 ICN1 SOREN,بادگیری و نصب قاب بزل,ICN1 SOREN,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (دقیق),27229.0,251
 ICN1 SOREN,مونتاژ اهرم رابر،برد در PCB CASE,ICN1 SOREN,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (زیررشته‌ای),27170.0,137
@@ -57,14 +57,14 @@ ICN1 SOREN,مونتاژ و لحیم کاری Stepper Motor,ICN1 SOREN,Cluster In
 ICN1 SOREN,مونتاژLCD,ICN1 SOREN,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (زیررشته‌ای),26267.0,132
 ICN1 SOREN,Programing,ICN1 SOREN,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (دقیق),26182.0,108
 NBCM DENA,Programing,NBCM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),25853.0,125
-SOREN-FR-LH SOREN,مونتاژ وتکمیل کاری برد بر روی کاور زیرین,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25852.0,449
 SOREN-FR-LH SOREN,آماده سازی باکس,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25852.0,449
 NBCM DENA,قاب گذاری,NBCM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),25852.0,124
-SOREN-FR-LH SOREN,آماده سازی کلید قفل کودک,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25851.0,449
+SOREN-FR-LH SOREN,مونتاژ وتکمیل کاری برد بر روی کاور زیرین,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25852.0,449
 SOREN-FR-LH SOREN,آماده سازی کلید آینه,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25851.0,449
+SOREN-FR-LH SOREN,آماده سازی کلید قفل کودک,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25851.0,449
 SOREN-FR-LH SOREN,آماده سازی Rotary Cam,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25720.0,448
-NBCM DENA,کنترل چشمی (QV),NBCM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25711.0,120
 NBCM DENA,ICT,NBCM,Nodes,محصول,3.0,,محصول + زیرعملیات (دقیق),25711.0,120
+NBCM DENA,کنترل چشمی (QV),NBCM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25711.0,120
 NBCM DENA,Forming + Insert,NBCM,Nodes,محصول,6.0,,محصول + زیرعملیات (دقیق),25651.0,200
 NBCM DENA,وان قلع,NBCM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,25208.0,119
 سنسور ضربه 207,کنترل چشمی و بسته بندی,سنسور,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,24682.0,10
@@ -90,8 +90,8 @@ ICN1 207,مونتاژLCD و صفحه دایال,ICN1 207,Cluster Instrument,مح
 ICN1 TARA,مونتاژ و لحیم کاری Stepper Motor,ICN1 TARA,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),22223.0,217
 ICN1 207,مونتاژ و لحیم کاری Stepper Motor,ICN1 207,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),22124.0,265
 ICN1 TARA,Programing,ICN1 TARA,Cluster Instrument,خانواده,6.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),22039.0,98
-ECU S4 XUP SBCM,Packaging,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,21634.0,155
 ECU S4 XUP SBCM,Bracket Assy,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,21634.0,155
+ECU S4 XUP SBCM,Packaging,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,21634.0,155
 ICN1 DENA,Machine Assembly,ICN1 DENA,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,21523.0,115
 SOREN-FR-LH SOREN,Keys Function Test,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,21510.0,142
 SOREN-FR-RH SOREN,Keys Function Test,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,21213.0,205
@@ -113,8 +113,8 @@ ICN1 DENA,مونتاژLCD و صفحهDIAL,ICN1 DENA,Cluster Instrument,محصو�
 ICN1 DENA,مونتاژ اهرم رابر،برد و دایال در لایت باکس,ICN1 DENA,Cluster Instrument,محصول,4.0,,محصول + زیرعملیات (زیررشته‌ای),17615.0,111
 سنسور سرعت چرخ جلو خودروی P301 یوفین,Labling + Packaging,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,17495.0,14
 ICN1 TARA,بادگیری و نصب قاب بزل,ICN1 TARA,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),17058.0,145
-ICN1 TARA,مونتاژ اهرم رابر،برد در PCB CASE,ICN1 TARA,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),17049.0,80
 ICN1 TARA,مونتاژ PCB Back Cover,ICN1 TARA,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),17049.0,80
+ICN1 TARA,مونتاژ اهرم رابر،برد در PCB CASE,ICN1 TARA,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),17049.0,80
 براکت سنسور اکسیژن P301,QV & Packaging,سنسور اکسیژن,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,16800.0,11
 ICN1 TARA,مونتاژ عقربه ها,ICN1 TARA,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),16779.0,80
 ICN1 TARA,مونتاژLCD,ICN1 TARA,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),16745.0,79
@@ -132,14 +132,14 @@ SOREN -MT مدولاتور,Functional Testing (Youfin),مدولاتور,SBS-سی
 پدال گاز برقی XUP,Assy Ruber On Cover,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,14249.0,60
 پدال گاز برقی XUP,Mounting Pedal Grommet + Packaging,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,14183.0,65
 SOREN -MT مدولاتور,Unpacking+Flashing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,14115.0,72
-پدال گاز برقی XUP,Functional Test + Set Label,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,13918.0,55
 پدال گاز برقی XUP,Idle Adjusting And Assy Cover,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,13918.0,96
+پدال گاز برقی XUP,Functional Test + Set Label,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,13918.0,55
 پدال گاز برقی XUP,Locking Glue + Lazer Engraving,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,13755.0,87
 پدال گاز برقی XUP,Assy Arm + Spring On Housing,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,13583.0,54
 پدال گاز برقی XUP,Assy Pcb On Cover,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,13271.0,53
 ECU S4 4coil,Connector drilling,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,12958.0,45
-SBM.207,قاب گذاری,SBM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),12576.0,63
 SBM.207,Programing,SBM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),12576.0,63
+SBM.207,قاب گذاری,SBM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),12576.0,63
 DENA-RWS DENA,تکمیل کاری کلید راست,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,12451.0,110
 RF Module,Insert + Hand Soldering,RF Module,ماژول,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,12140.0,79
 ECU S4 4coil,Aging Test & Leakage test,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,12044.0,54
@@ -193,10 +193,10 @@ MFD 206 PLUS,Machine Assembly,MFD,Display Unit,پیش‌فرض ۱,1.0,,در فا
 ICN1 DENA,گیج زنی عقربه ها نصب لیبل کندن برچسب LCD,ICN1 DENA,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,6210.0,44
 مجموعه مدولاتور ESC-P301 یوفین,Packaging,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,6209.0,52
 SOREN-FR-LH SOREN,مونتاژ بزل,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,6191.0,60
-ICN1 TARA اتوماتیک,مونتاژLCD,ICN1 TARA,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),5425.0,32
-ICN1 TARA اتوماتیک,مونتاژ PCB Back Cover,ICN1 TARA,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),5425.0,32
 ICN1 TARA اتوماتیک,بادگیری و نصب قاب بزل,ICN1 TARA,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),5425.0,54
 ICN1 TARA اتوماتیک,مونتاژ عقربه ها,ICN1 TARA,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),5425.0,32
+ICN1 TARA اتوماتیک,مونتاژ PCB Back Cover,ICN1 TARA,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),5425.0,32
+ICN1 TARA اتوماتیک,مونتاژLCD,ICN1 TARA,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),5425.0,32
 ICN1 TARA اتوماتیک,مونتاژ اهرم رابر،برد در PCB CASE,ICN1 TARA,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),5417.0,32
 ICN1 TARA اتوماتیک,مونتاژ صفحهDIAL و تست LCD,ICN1 TARA,Cluster Instrument,خانواده,1.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),5075.0,29
 ICN1 TARA اتوماتیک,گیج زنی عقربه ها,ICN1 TARA,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,4919.0,28
@@ -242,11 +242,11 @@ APM EF7,Mounting Pedal Grommet + Packaging,APM,TP-قطعات جانبی قوای
 APM EF7,Locking Glue + Lazer Engraving,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2479.0,17
 ECU S4 4coil,Leakage test,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2451.0,4
 ECU S4 4coil,VC+laser engraving+Labling,ECU مونتاژی,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2426.0,4
+پدال گاز برقی EF7,Assy Ruber On Cover,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,10
+پدال گاز برقی EF7,Assy Arm + Spring On Housing,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,9
+پدال گاز برقی EF7,Filler,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,9
 پدال گاز برقی EF7,Functional Test + Set Label,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,9
 پدال گاز برقی EF7,Assy Pcb On Cover,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,9
-پدال گاز برقی EF7,Assy Arm + Spring On Housing,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,9
-پدال گاز برقی EF7,Assy Ruber On Cover,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,10
-پدال گاز برقی EF7,Filler,APM,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2311.0,9
 SBM.207,کنترل چشمی (QV),SBM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2126.0,16
 SBM.207,وان قلع,SBM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,2096.0,15
 SBM.207,ICT,SBM,Nodes,محصول,3.0,,محصول + زیرعملیات (دقیق),2096.0,15
@@ -263,9 +263,9 @@ PRW 207,مونتاژ باکس,Switch,Switch,پیش‌فرض ۱,1.0,,در فای�
 سنسور ABS عقب چپ 405 و سمند یوفین - دیسکی,کنترل و بسته بندی سنسور ABS,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1373.0,37
 سنسور ABS عقب راست سمند مونتاژ و تست شده,مونتاژ اصلی 2 سنسور ترمز ABS,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1369.0,35
 مدولاتور کوئیک و اطلس دستی,Unpacking+Flashing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1312.0,12
+مدولاتور ABS یوفین 206+,Functional Testing (Youfin),مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1302.0,8
 مدولاتور ABS یوفین 206+,Laser Engraving + Assy. Bracket,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1302.0,12
 مدولاتور ABS یوفین 206+,Packaging,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1302.0,10
-مدولاتور ABS یوفین 206+,Functional Testing (Youfin),مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1302.0,8
 مدولاتور ABS یوفین 206+,Unpacking+Flashing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1296.0,8
 مدولاتورساینا و سهند CVT,Unpacking+Flashing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1280.0,13
 مجموعه کابل و سنسور ABS جلو سمند تزریق شده,مونتاژ اصلی 1 سنسور ترمز ABS,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1139.0,23
@@ -274,8 +274,8 @@ SOREN-FR-LH SOREN,Key Function Test,Switch,Switch,پیش‌فرض ۱,1.0,,در �
 مجموعه اسکلتون و چیپ سنسور جلو سمند ABS مونتاژ دستی شده,پیش مونتاژ سنسور ترمز ABS,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1028.0,20
 ICN2 X100,گیج زنی عقربه ها,ICN2 X100,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1011.0,7
 IPD1 ARISUN,Machine Assembly,IPD1 2AB,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,1000.0,6
-ESC,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,923.0,16
 ESC,Laser Engraving + Assy. Bracket,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,923.0,20
+ESC,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,923.0,16
 ICN1 DENA,بادگیری و نصب قاب بزل + کندن برچسب LCD,ICN1 DENA,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),918.0,4
 ICN1 SOREN,مونتاژLCD و مونتاژ صفحه دایال,ICN1 SOREN,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (دقیق),903.0,5
 ESC,Functional Testing + Cap,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,847.0,9
@@ -286,19 +286,19 @@ ESC,Unpacking+Flashing,ESC,SBS-سیستم های ایمنی ترمز,پیش‌ف
 درایو کولر BLDC مونتاژ شده,Machine Assembly,درایو کولر,درایو کولر,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,660.0,2
 مدولاتور ABS تیبا X200 YF9 یوفین,Unpacking + Laser Engraving + Recording+Packaging,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,642.0,22
 سنسور ABS جلو سمند مونتاژ و تست شده,مونتاژ اصلی 2 سنسور ترمز ABS,سنسور ABS,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,615.0,11
+دریچه گاز EF7 - S2 کبودا,Labeling + Assy Cap,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,588.0,2
 دریچه گاز EF7 - S2 کبودا,Function Test,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,588.0,2
 دریچه گاز EF7 - S2 کبودا,Lazer Engraving,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,588.0,2
-دریچه گاز EF7 - S2 کبودا,Labeling + Assy Cap,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,588.0,2
 دریچه گاز EF7 - S2 کبودا,Packaging,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,588.0,2
 IPD ARISUN,بادگیری و نصب قاب بزل,IPD1 2AB,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),547.0,8
 انژکتور بنزین TU5 405,QV + Packaging,انژکتور بنزین,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,530.0,2
-IPD ARISUN,Programing,IPD1 2AB,Cluster Instrument,خانواده,6.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,6
-IPD ARISUN,تست LCD و مونتاژ صفحهDIAL,IPD1 2AB,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,482.0,4
 IPD ARISUN,مونتاژ عقربه ها,IPD1 2AB,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,4
-IPD ARISUN,مونتاژ و لحیم کاری Stepper Motor,IPD1 2AB,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,8
-IPD ARISUN,مونتاژLCD,IPD1 2AB,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,4
 IPD ARISUN,مونتاژ اهرم رابر،برد در PCB CASE,IPD1 2AB,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),482.0,4
 IPD ARISUN,مونتاژ PCB Back Cover و بستن پیچ,IPD1 2AB,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,4
+IPD ARISUN,مونتاژLCD,IPD1 2AB,Cluster Instrument,خانواده,4.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,4
+IPD ARISUN,تست LCD و مونتاژ صفحهDIAL,IPD1 2AB,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,482.0,4
+IPD ARISUN,مونتاژ و لحیم کاری Stepper Motor,IPD1 2AB,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,8
+IPD ARISUN,Programing,IPD1 2AB,Cluster Instrument,خانواده,6.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),482.0,6
 ESC 207 46Pin,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,480.0,10
 ESC 207 46Pin,Laser Engraving + Assy. Bracket,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,480.0,10
 شیر سر مخزن CNG SPCO کامل,بسته بندی,TV,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,384.0,8
@@ -310,57 +310,57 @@ ECU S4 EC5 TARA MT6,Packaging,ECU مونتاژی,EMS-توسعه و نگاشت م
 ESC مدولاتور شاهین پلاس,Laser Engraving + Assy. Bracket,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,284.0,5
 ESC DENA+ 46PIN,Laser Engraving + Assy. Bracket,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,240.0,4
 ESC DENA+ 46PIN,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,240.0,4
-ECU TU5,Laser Engraving + Recording,ECU,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,239.0,2
 ECU TU5,Packaging,ECU,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,239.0,2
+ECU TU5,Laser Engraving + Recording,ECU,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,239.0,2
 ICN1 207 اتوماتیک,مونتاژ عقربه ها,ICN1 207,Cluster Instrument,خانواده,2.0,,خانواده «Cluster Instrument» + زیرعملیات (دقیق),225.0,1
 ICN1 207 اتوماتیک,مونتاژ PCB Back Cover و بستن پیچ + نصب فوم ضربه گیر,ICN1 207,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),225.0,2
 ICN1 207 اتوماتیک,بادگیری و نصب قاب بزل+مونتاژ رابر پلاستیکی,ICN1 207,Cluster Instrument,خانواده,3.0,,خانواده «Cluster Instrument» + زیرعملیات (زیررشته‌ای),225.0,2
+مدولاتور ESC P90 MT,Laser Engraving + Assy. Bracket,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,200.0,6
 مدولاتور ESC P90 MT,Functional Testing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,200.0,2
 مدولاتور ESC P90 MT,Unpacking+Flashing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,200.0,2
 مدولاتور ESC P90 MT,Packaging,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,200.0,2
 مدولاتور ESC P90 MT,Functional Testing (Youfin),مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,200.0,2
-مدولاتور ESC P90 MT,Laser Engraving + Assy. Bracket,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,200.0,6
-ESC مدولاتور شاهین پلاس,Functional Testing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,184.0,2
-ESC مدولاتور شاهین پلاس,Functional Testing (Youfin),مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,184.0,2
 ESC مدولاتور شاهین پلاس,Unpacking+Flashing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,184.0,2
+ESC مدولاتور شاهین پلاس,Functional Testing (Youfin),مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,184.0,2
+ESC مدولاتور شاهین پلاس,Functional Testing,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,184.0,2
 BCMI 207,Programing,BCMI,Nodes,خانواده,2.0,,خانواده «Nodes» + زیرعملیات (دقیق),150.0,2
-BCMI 207,NBCM Function Test 3,BCMI,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,150.0,4
 BCMI 207,قاب گذاری,BCMI,Nodes,خانواده,2.0,,خانواده «Nodes» + زیرعملیات (دقیق),150.0,2
+BCMI 207,NBCM Function Test 3,BCMI,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,150.0,4
 SBM ARISUN,NBCM Function Test 1,SBM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,134.0,5
 SBM ARISUN,NBCM Function Test 3,SBM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,133.0,5
 SBM ARISUN,NBCM Function Test 2,SBM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,132.0,5
 ESC SOREN XUP 46Pin,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,2
-ESC TARA MT6 46Pin,Laser Engraving + Assy. Bracket,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,2
 BCMI 207,NBCM Function Test 2,BCMI,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,3
-ESC TARA MT6 46Pin,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,2
 ESC SOREN XUP 46Pin,Laser Engraving + Assy. Bracket,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,2
+ESC TARA MT6 46Pin,Laser Engraving + Assy. Bracket,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,2
+ESC TARA MT6 46Pin,Packaging,ESC,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,120.0,2
 دریچه گاز EF7 - S2 کبودا,Unpacking,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,108.0,1
 BCMI 207,Machine Assembly,BCMI,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,102.0,1
 ESC مدولاتور شاهین پلاس,Packaging,مدولاتور,SBS-سیستم های ایمنی ترمز,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,86.0,3
 IPD ARISUN,نصب رابر لاستیکی,IPD1 2AB,Cluster Instrument,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,78.0,1
 NBCM 207,قاب گذاری,NBCM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),69.0,3
 NBCM 207,Programing,NBCM,Nodes,محصول,2.0,,محصول + زیرعملیات (دقیق),69.0,3
-دریچه گاز TU5 - EC5 کبودا,Function Test,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
-دریچه گاز TU5 - EC5 کبودا,Unpacking,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
-دریچه گاز TU5 - EC5 کبودا,Lazer Engraving,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
-دریچه گاز TU5 - EC5 کبودا,Packaging,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
 دریچه گاز TU5 - EC5 کبودا,Labeling,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
+دریچه گاز TU5 - EC5 کبودا,Packaging,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
+دریچه گاز TU5 - EC5 کبودا,Lazer Engraving,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
+دریچه گاز TU5 - EC5 کبودا,Unpacking,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
+دریچه گاز TU5 - EC5 کبودا,Function Test,دریچه گاز برقی,TP-قطعات جانبی قوای محرکه,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,67.0,1
 ECU TU5 ETC PARS EURO 5 KESENS,Packaging,ECU,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,55.0,1
 ECU TU5 ETC PARS EURO 5 KESENS,Laser Engraving + Recording,ECU,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,55.0,1
-DENA-DWMS DENA,مونتاژ وتکمیل کاری برد بر روی کاور زیرین,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
-DENA-DWMS DENA,آماده سازی باکس,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
 DENA-DWMS DENA,آماده سازی کلید آینه,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
 DENA-DWMS DENA,آماده سازی کلید قفل کودک,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
+DENA-DWMS DENA,آماده سازی باکس,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
 DENA-DWMS DENA,آماده سازی Rotary Cam,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
+DENA-DWMS DENA,مونتاژ وتکمیل کاری برد بر روی کاور زیرین,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,48.0,3
 NBCM 207,NBCM Function Test 3,NBCM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,31.0,3
 DENA-DWMS DENA,چاپ تامپو,Switch,Switch,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,23.0,1
 NBCM 207,NBCM Function Test 2,NBCM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,19.0,2
 NBCM 207,NBCM Function Test 1,NBCM,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,19.0,2
 سنسور جلو ABS YF,Labling + Packaging,سنسور,EMS-توسعه و نگاشت موتور,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,6.0,1
+BCMI DENA,ICT,BCMI,Nodes,خانواده,3.0,,خانواده «Nodes» + زیرعملیات (دقیق),4.0,1
 BCMI DENA,شارژ دستی,BCMI,Nodes,خانواده,5.0,,خانواده «Nodes» + زیرعملیات (دقیق),4.0,1
 BCMI DENA,کنترل چشمی (QV),BCMI,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,4.0,1
-BCMI DENA,ICT,BCMI,Nodes,خانواده,3.0,,خانواده «Nodes» + زیرعملیات (دقیق),4.0,1
 BCMI DENA,وان قلع,BCMI,Nodes,پیش‌فرض ۱,1.0,,در فایل ضریب نیست,4.0,1
-ICN1 207,مونتاژ عقربه ها,ICN1 207,Cluster Instrument,محصول,1.0,,محصول + زیرعملیات (دقیق),1.0,1
 ICN1 207,بادگیری و نصب قاب بزل+مونتاژ رابر پلاستیکی,ICN1 207,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (زیررشته‌ای),1.0,1
 ICN1 207,مونتاژ PCB Back Cover و بستن پیچ + نصب فوم ضربه گیر,ICN1 207,Cluster Instrument,محصول,2.0,,محصول + زیرعملیات (زیررشته‌ای),1.0,1
+ICN1 207,مونتاژ عقربه ها,ICN1 207,Cluster Instrument,محصول,1.0,,محصول + زیرعملیات (دقیق),1.0,1
