@@ -175,13 +175,30 @@ def ppm_group_for(yunik: str, family: str, lookup: dict) -> str | None:
 # ---------------------------------------------------------------------------
 # مرحله ۳: انتساب خطا به زیرعملیات
 # ---------------------------------------------------------------------------
+# اولویتِ قاعدهٔ قطعات SMD در برابر سایر قوانین:
+#   "top"  -> قطعه مقدم بر همه (پیش‌فرضِ درخواستی)
+#   "after"-> فقط اگر قاعدهٔ دیگری پیدا نشد
+PART_RULE_MODE = "top"
+PART_TARGET = "قطعه گذاری ماشینی"   # زیرعملیاتِ خط SMD
+
+
 def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
                    insp: "pd.DataFrame | None" = None,
-                   family: "dict | None" = None) -> pd.DataFrame:
+                   family: "dict | None" = None,
+                   parts: "set | None" = None) -> pd.DataFrame:
     # هر ردیفی که در ستون «اپراتور مسبب ایراد» نام دارد به نامِ همان نفر حساب
     # می‌شود — فارغ از اینکه عامل مسبب چه چیزی قید شده باشد (ممکن است عامل
     # «تجهیزات» یا «مواد اولیه» باشد ولی نام اپراتور هم درج شده باشد)
     d = qual[qual["اپراتور"].notna()].copy()
+    # --- کدهای 120* (خروجی مونتاژ ماشینی / خط SMD): قاعدتاً ایراد اپراتوری ندارند ---
+    # دستور کارفرما: «توی کدهای فرآیند که با 120 شروع میشه ایراد اپراتوری قاعدتا
+    # نداریم» — چنین ردیف‌هایی (اگر روزی ثبت شوند) به عنوان خطای اپراتور حساب نمی‌شوند.
+    _code = d["کد محصول"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+    _is120 = _code.str.startswith("120")
+    if _is120.any():
+        print(f"توجه: {int(_is120.sum())} ردیف با نام اپراتور روی کد محصول 120* "
+              f"(مونتاژ ماشینی — قاعدتاً بدون خطای اپراتوری) از محاسبه کنار گذاشته شد")
+        d = d[~_is120].copy()
     # ستون «نام محصول» خود گزارش کیفیت را نگه می‌داریم و از گروه‌بندی استفاده می‌کنیم
     if "نام محصول" in d.columns:
         d = d.rename(columns={"نام محصول": "نام محصول (گزارش کیفیت)"})
@@ -247,6 +264,22 @@ def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
     targets = d.apply(match, axis=1, result_type="expand")
     d["زیر عملیات هدف"] = targets[0]
     d["روش انتساب"] = targets[1]
+    # --- قاعدهٔ فایل قطعات: عیبِ این قطعات عمدتاً در خط SMD است ---
+    d["قطعه SMD؟"] = ""
+    if parts:
+        pc = d["کد قطعه"].astype(str).str.strip().str.replace(r"\.0$", "", regex=True) \
+            if "کد قطعه" in d.columns else pd.Series("", index=d.index)
+        is_smd = pc.isin(parts)
+        d["قطعه SMD؟"] = np.where(is_smd, "بله", "")
+        if PART_RULE_MODE == "top":
+            d.loc[is_smd, "زیر عملیات هدف"] = PART_TARGET
+            d.loc[is_smd, "روش انتساب"] = "فایل قطعات (خط SMD)"
+        else:
+            no_rule = d["زیر عملیات هدف"].isna() | (d["زیر عملیات هدف"].astype(str).str.strip() == "")
+            sel = is_smd & no_rule
+            d.loc[sel, "زیر عملیات هدف"] = PART_TARGET
+            d.loc[sel, "روش انتساب"] = "فایل قطعات (خط SMD)"
+
     d["نقش در خطا"] = "اپراتور مسبب"
     d["استفاده از فایل بازرس"] = False   # انتسابِ خطای اپراتور فقط از محصول/نوع عیب
     return d
@@ -290,10 +323,14 @@ def prepare_inspector_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dic
     d["خط (از فایل بازرس)"] = d["بازرس"].map(imap["خط بازرس"]).fillna("نامشخص")
     d["فرآیند (از فایل بازرس)"] = d["بازرس"].map(imap["فرآیند بازرس"]).fillna("نامشخص")
     d["منبع تشخیص خط"] = "ستون بازرس"
-    # زیرعملیات هدف مستقیماً از فرآیندِ بازرس
-    d["زیر عملیات هدف"] = [ (INSPECTOR_PROC.get(str(f).strip()) or [""])[0]
-                            for f in d["فرآیند (از فایل بازرس)"] ]
-    d["روش انتساب"] = "فایل اسامی بازرس (فرآیند بازرس)"
+    # زیرعملیات هدف: مبنای اصلی «خط» فایل اسامی بازرس است (SMD / کنترل چشمی)؛
+    # اگر خط در جدول نبود، از «فرآیند» همان فایل استفاده می‌شود
+    d["زیر عملیات هدف"] = [
+        INSPECTOR_LINE.get(str(l).strip())
+        or (INSPECTOR_PROC.get(str(f).strip()) or [""])[0]
+        for l, f in zip(d["خط (از فایل بازرس)"], d["فرآیند (از فایل بازرس)"])
+    ]
+    d["روش انتساب"] = "فایل اسامی بازرس (خط/فرآیند بازرس)"
     # نقشِ بازرس جایگزین نقشِ اپراتور می‌شود تا به نامِ خودِ بازرس ثبت شود
     d["اپراتور"] = d["بازرس"]
     d["نقش در خطا"] = "بازرس مسبب"
@@ -306,11 +343,28 @@ INSPECTOR_PROC = {
     "تکمیل کاری": ["تکمیل کاری"],
     "قطعه گذاری و شارژ دستی": ["قطعه گذاری و شارژ دستی", "قطعه گذاری و لحیم کاری دستی"],
     "SMD": ["قطعه گذاری ماشینی"],
-    "AOI": ["کنترل چشمی", "ICT"],
+    # بازرس‌های SMD (AOI): خطای آن‌ها برای «خط SMD» حساب می‌شود (دستور کارفرما)
+    "AOI": ["قطعه گذاری ماشینی"],
     "کنترل چشمی": ["کنترل چشمی"],
     "سرشیفت": [],
     "نفر کمکی": [],
 }
+
+# نگاشت «خط» فایل اسامی بازرس به زیرعملیات یونیک‌شده — مبنای انتساب خطای بازرس:
+# «اگه اسم بازرسهای کنترل چشمی توی بازرس مسبب هست بعنوان ایراد کنترل چشمی درنظر بگیر
+#  و اگه اسم بازرسهای SMD هست برای خط SMD در نظر بگیر»
+INSPECTOR_LINE = {
+    "SMD": "قطعه گذاری ماشینی",
+    "کنترل چشمی": "کنترل چشمی",
+}
+
+
+def inspector_hint(row) -> list:
+    """زیرعملیات‌های مجازِ یک ردیف بازرس بر اساس خط/فرآیند فایل اسامی بازرس."""
+    line = str(row.get("خط (از فایل بازرس)") or "").strip()
+    if line in INSPECTOR_LINE:
+        return [INSPECTOR_LINE[line]]
+    return INSPECTOR_PROC.get(str(row.get("فرآیند (از فایل بازرس)") or "").strip(), [])
 
 
 def load_aliases(cfg: dict) -> dict:
@@ -321,6 +375,52 @@ def load_aliases(cfg: dict) -> dict:
     df = pd.read_csv(path, dtype=str).fillna("")
     return {r["زیرعملیات هدف"]: [x.strip() for x in str(r["جایگزین‌ها"]).split("|") if x.strip()]
             for _, r in df.iterrows()}
+
+
+def load_name_aliases() -> dict:
+    """نگاشت نام‌های اشتباهِ ثبت‌شده به نام درست: config/alias_names.csv.
+
+    نمونه: «سمیه رحیمی کرد خوردی» که بچه‌ها اشتباه ثبت کرده‌اند و همان
+    «سمیه رحیمی» است (بازرس SMD/AOI).
+    """
+    path = CONFIG / "alias_names.csv"
+    if not path.exists():
+        return {}
+    df = pd.read_csv(path, dtype=str).fillna("")
+    out = {}
+    for _, r in df.iterrows():
+        bad, good = C.norm(r.get("نام ثبت‌شده")), C.norm(r.get("نام درست"))
+        if bad and good:
+            out[bad] = good
+    return out
+
+
+def apply_name_aliases(qual: pd.DataFrame, aliases: dict) -> pd.DataFrame:
+    """اعمال نگاشت نام‌ها روی ستون‌های «اپراتور» و «بازرس» فایل کیفیت.
+
+    ردیف‌های اصلاح‌شده در ستون «اصلاح نام (alias)» ثبت می‌شوند تا در برگه
+    «ریز خطاها» قابل ردیابی باشند.
+    """
+    if not aliases:
+        return qual
+    qual = qual.copy()
+    tag_col = "اصلاح نام (alias)"
+    qual[tag_col] = ""
+    n_fixed = 0
+    for col in ("اپراتور", "بازرس"):
+        m = qual[col].notna() & qual[col].isin(aliases)
+        if not m.any():
+            continue
+        for i in qual.index[m]:
+            old = qual.at[i, col]
+            tag = f"{col}: {old} → {aliases[old]}"
+            prev = str(qual.at[i, tag_col]).strip()
+            qual.at[i, tag_col] = f"{prev} | {tag}" if prev else tag
+            qual.at[i, col] = aliases[old]
+            n_fixed += 1
+    if n_fixed:
+        print(f"اصلاح نام‌های اشتباه ثبت‌شده (alias_names.csv): {n_fixed} ردیف")
+    return qual
 
 
 def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
@@ -339,61 +439,65 @@ def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
         by_prod.setdefault((mo, op, prod), {})[yun] = qty
         by_month.setdefault((mo, op), {})[yun] = by_month.setdefault((mo, op), {}).get(yun, 0) + qty
 
-    assigned, methods, fallback_flag = [], [], []
-    for _, r in d.iterrows():
-        target = r["زیر عملیات هدف"]
-        key_prod = (r["ماه"], r["اپراتور"], r["نام محصول"])
-        key_month = (r["ماه"], r["اپراتور"])
-        cand_prod = by_prod.get(key_prod, {})
-        cand_month = by_month.get(key_month, {})
-        method = r["روش انتساب"]
-        chosen = None
-        if target and cand_prod and target in cand_prod:
-            chosen = target
-        elif target and cand_month and target in cand_month:
-            chosen = target
-            method += " (از کل ماه)"
-        else:
-            # زنجیره جایگزین‌ها
-            for alt in aliases.get(target, []):
-                if cand_prod and alt in cand_prod:
-                    chosen, method = alt, method + f" -> جایگزین ({alt})"
-                    break
-                if cand_month and alt in cand_month:
-                    chosen, method = alt, method + f" -> جایگزین ({alt}) از کل ماه"
-                    break
-        # راهنمایی از فایل اسامی بازرس: فقط برای خودِ ردیف‌های بازرس
-        # (انتسابِ خطای اپراتور نباید از فایل اسامی بازرس استفاده کند)
-        if chosen is None and bool(r.get("استفاده از فایل بازرس", False)):
-            hint = INSPECTOR_PROC.get(str(r.get("فرآیند (از فایل بازرس)") or "").strip(), [])
-            for alt in hint:
-                if cand_prod and alt in cand_prod:
-                    chosen = alt
-                    method += f" -> خط/فرآیند فایل بازرس ({alt})"
-                    break
-                if cand_month and alt in cand_month:
-                    chosen = alt
-                    method += f" -> خط/فرآیند فایل بازرس ({alt}) از کل ماه"
-                    break
-        if chosen is None and cand_prod:
-            chosen = max(cand_prod, key=cand_prod.get)
-            method += " -> ایستگاه غالب همان محصول"
-        elif chosen is None and cand_month:
-            chosen = max(cand_month, key=cand_month.get)
-            method += " -> ایستگاه غالب ماه"
-        elif chosen is None:
-            chosen = target
-            method += " (تولیدی برای اپراتور ثبت نشده)"
-        assigned.append(chosen)
-        methods.append(method)
-        fallback_flag.append(chosen != target)
+        assigned, methods, fallback_flag = [], [], []
+        for _, r in d.iterrows():
+            target = r["زیر عملیات هدف"]
+            key_prod = (r["ماه"], r["اپراتور"], r["نام محصول"])
+            key_month = (r["ماه"], r["اپراتور"])
+            cand_prod = by_prod.get(key_prod, {})
+            cand_month = by_month.get(key_month, {})
+            method = r["روش انتساب"]
+            chosen = None
+            if bool(r.get("استفاده از فایل بازرس", False)) and target:
+                # دستور کارفرما: خطای بازرس همیشه به زیرعملیاتِ خطِ خودِ بازرس
+                # منتسب می‌شود (بازرس کنترل چشمی → کنترل چشمی، بازرس SMD → خط SMD)
+                # و جابه‌جا شدن آن به «ایستگاه غالب» ممنوع است.
+                chosen = target
+            elif target and cand_prod and target in cand_prod:
+                chosen = target
+            elif target and cand_month and target in cand_month:
+                chosen = target
+                method += " (از کل ماه)"
+            else:
+                # زنجیره جایگزین‌ها
+                for alt in aliases.get(target, []):
+                    if cand_prod and alt in cand_prod:
+                        chosen, method = alt, method + f" -> جایگزین ({alt})"
+                        break
+                    if cand_month and alt in cand_month:
+                        chosen, method = alt, method + f" -> جایگزین ({alt}) از کل ماه"
+                        break
+            # راهنمایی از فایل اسامی بازرس: فقط برای خودِ ردیف‌های بازرس
+            # (انتسابِ خطای اپراتور نباید از فایل اسامی بازرس استفاده کند)
+            if chosen is None and bool(r.get("استفاده از فایل بازرس", False)):
+                for alt in inspector_hint(r):
+                    if cand_prod and alt in cand_prod:
+                        chosen = alt
+                        method += f" -> خط/فرآیند فایل بازرس ({alt})"
+                        break
+                    if cand_month and alt in cand_month:
+                        chosen = alt
+                        method += f" -> خط/فرآیند فایل بازرس ({alt}) از کل ماه"
+                        break
+            if chosen is None and cand_prod:
+                chosen = max(cand_prod, key=cand_prod.get)
+                method += " -> ایستگاه غالب همان محصول"
+            elif chosen is None and cand_month:
+                chosen = max(cand_month, key=cand_month.get)
+                method += " -> ایستگاه غالب ماه"
+            elif chosen is None:
+                chosen = target
+                method += " (تولیدی برای اپراتور ثبت نشده)"
+            assigned.append(chosen)
+            methods.append(method)
+            fallback_flag.append(chosen != target)
     d["زیر عملیات"] = assigned
     d["روش انتساب"] = methods
     d["انطباق مستقیم با قاعده"] = np.where(fallback_flag, "خیر", "بله")
     # اعتبارسنجی: آیا زیرعملیات انتخاب‌شده با خط/فرآیند فایل اسامی بازرس هم‌خوان است؟
     checks = []
     for _, r in d.iterrows():
-        hint = INSPECTOR_PROC.get(str(r.get("فرآیند (از فایل بازرس)") or "").strip(), [])
+        hint = inspector_hint(r)
         if not hint:
             checks.append("نامشخص")
         elif r["زیر عملیات"] in hint:
@@ -946,12 +1050,14 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                     highlight_col="درصد امتیاز PPM (میانگین وزنی)")
 
         # --- ریز خطاها ---
-        dcols = ["ردیف", "ماه", "نقش در خطا", "عامل مسبب", "تاریخ سفارش", "اپراتور", "بازرس", "خط (از فایل بازرس)",
+        dcols = ["ردیف", "ماه", "نقش در خطا", "عامل مسبب", "تاریخ سفارش", "اپراتور", "بازرس",
+                 "اصلاح نام (alias)",
+                 "خط (از فایل بازرس)",
                  "فرآیند (از فایل بازرس)", "منبع تشخیص خط", "نام محصول", "خانواده محصول",
                  "گروه محصول نهایی", "برنچ", "شرح عیب", "فرآیند OPC", "تعداد عیب",
                  "تعداد عیب مربوطه", "تعداد خطا", "ایستگاه", "زیر عملیات هدف",
                  "زیر عملیات", "روش انتساب", "انطباق مستقیم با قاعده",
-                 "تطابق با خط بازرس", "شماره سفارش تولید"]
+                 "تطابق با خط بازرس", "کد قطعه", "نام قطعه", "قطعه SMD؟", "شماره سفارش تولید"]
         dcols = [c for c in dcols if c in defects.columns]
         defects[dcols].to_excel(writer, sheet_name="ریز خطاها", index=False)
         autosize(writer.sheets["ریز خطاها"], defects[dcols])
@@ -1027,6 +1133,35 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                                  (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
                                  np.nan)
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"])
+
+        # --- کل دوره: PPM میانگینِ هر زیرعملیات در مجموعِ ماه‌ها ---
+        # PPM دوره = مجموع خطاهای اپراتوریِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
+        tot = (detail.groupby(["زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM",
+                               "میانگین PPM خط (مبنا)"])
+               .agg(تعداد_ماه=("ماه", "nunique"),
+                    تعداد_اپراتور=("نام پرسنل", "nunique"),
+                    تولید_سالم=("تولید سالم", "sum"),
+                    تولید_همسنگ=("تولید همسنگ", "sum"),
+                    تعداد_خطا=("تعداد خطا", "sum")).reset_index())
+        tot["PPM خط"] = np.where(tot["تولید_همسنگ"] > 0,
+                                 (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
+                                 np.nan)
+        # امتیاز متناظر با این PPM در گروهِ همان زیرعملیات
+        def _score(row):
+            g = str(row["گروه جدول PPM"] or "").strip()
+            if not g or pd.isna(row["PPM خط"]):
+                return np.nan
+            b = cfg["bands"]
+            b = b[b["گروه"].astype(str).str.strip() == g]
+            return C.ppm_score(row["PPM خط"], b)
+        tot["امتیاز PPM متناظر"] = tot.apply(_score, axis=1)
+        tot.insert(0, "ماه", "کل دوره")
+        agg["تعداد_ماه"] = np.nan
+        agg["امتیاز PPM متناظر"] = np.nan
+        agg = pd.concat([tot, agg], ignore_index=True)
+        agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"],
+                              key=lambda c: c.map(
+                                  lambda v: 0 if v == "کل دوره" else 1) if c.name == "ماه" else c)
         agg.to_excel(writer, sheet_name="میانگین PPM زیرعملیات", index=False)
         autosize(writer.sheets["میانگین PPM زیرعملیات"], agg)
 
@@ -1191,6 +1326,8 @@ def main() -> None:
     print(f"ردیف‌های تکراریِ فایل کیفیت: {len(dup_rows):,} ردیف درگیر | "
           f"{dup_extra:,} ردیف اضافی حذف شد")
     qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
+    # اصلاح نام‌های اشتباه ثبت‌شده (مثل «سمیه رحیمی کرد خوردی» → «سمیه رحیمی»)
+    qual = apply_name_aliases(qual, load_name_aliases())
     groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
     ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
     insp = C.load_inspectors(ROOT / C.DATA_FILES["insp"])
@@ -1203,7 +1340,10 @@ def main() -> None:
     coef_raw = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
     prod = prepare_production(perf, groups, cfg, coef_raw)
     fam_by_code = C.load_family_maps(ROOT / C.DATA_FILES["zir"])
-    defects = prepare_defects(qual, groups, cfg, insp, fam_by_code)
+    parts_smd = C.load_parts(ROOT / C.DATA_FILES["part"])
+    if parts_smd:
+        print(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه")
+    defects = prepare_defects(qual, groups, cfg, insp, fam_by_code, parts_smd)
     insp_defects = prepare_inspector_defects(qual, groups, cfg, insp)
     n_insp_def = len(insp_defects)
     n_insp_units = float(insp_defects["تعداد خطا"].sum()) if n_insp_def else 0.0

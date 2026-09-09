@@ -20,6 +20,7 @@ DATA_FILES = {
     "zir": "زیر عملیات یونیک شده.xlsx",          # زیرعملیات -> زیرعملیات یونیک شده
     "ppm": "PPM.xlsx",                           # جدول امتیازدهی PPM
     "insp": "اسامی بازرس.xlsx",         # نام اپراتور -> خط و فرآیند (برای بازرس)
+    "part": "قطعه.xlsx",                # قطعاتی که عیب‌شان عمدتاً در خط SMD است
 }
 
 _AR_TO_FA = str.maketrans({"ي": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه", "ۆ": "و"})
@@ -169,6 +170,25 @@ def load_zir_map(path: Path) -> pd.DataFrame:
     if "خانواده زیرعملیات" not in raw.columns:
         raw["خانواده زیرعملیات"] = ""
     return raw[["زیر عملیات", "زیر عملیات یونیک شده", "کد", "خانواده زیرعملیات"]]
+
+
+def load_parts(path: Path) -> set:
+    """کد قطعه‌هایی که عیب‌شان عمدتاً در خط SMD رخ می‌دهد (فایل «قطعه.xlsx»)."""
+    if not Path(path).exists():
+        return set()
+    xl = pd.ExcelFile(path)
+    out = set()
+    for sh in xl.sheet_names:
+        d = pd.read_excel(xl, sh)
+        cols = {str(c).strip(): c for c in d.columns}
+        col = cols.get("کد قطعه")
+        if col is None:
+            continue
+        for v in d[col].dropna():
+            t = code_str(v).strip()
+            if t:
+                out.add(t)
+    return out
 
 
 def load_family_maps(path: Path) -> tuple:
