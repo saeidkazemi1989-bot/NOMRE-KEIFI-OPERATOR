@@ -1212,18 +1212,17 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             lg.to_excel(writer, sheet_name="عیوب بر اساس خط", index=False)
             autosize(writer.sheets["عیوب بر اساس خط"], lg)
 
-        # --- میانگین PPM به تفکیک زیرعملیات (ردیابی خط/ایستگاه) ---
-        grp_cols = ["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM",
-                    "میانگین PPM خط (مبنا)"]
+        # --- میانگین PPM به تفکیک زیرعملیات (فقط از داده‌ها؛ بدون مبنا و بدون امتیاز) ---
+        grp_cols = ["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM"]
         agg = (detail.groupby(grp_cols)
                .agg(تعداد_اپراتور=("نام پرسنل", "nunique"),
                     تولید_سالم=("تولید سالم", "sum"),
                     تولید_همسنگ=("تولید همسنگ", "sum"),
                     تعداد_خطا=("تعداد خطا", "sum"))
                .reset_index())
-        agg["PPM خط"] = np.where(agg["تولید_همسنگ"] > 0,
-                                 (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
-                                 np.nan)
+        agg["PPM میانگین"] = np.where(agg["تولید_همسنگ"] > 0,
+                                      (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
+                                      np.nan)
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"])
 
         # --- تفکیک ایرادهای نام‌دار: عامل اپراتور در برابر نام‌دار با عامل دیگر ---
@@ -1265,16 +1264,15 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
 
         # --- کل دوره: PPM میانگینِ هر زیرعملیات در مجموعِ ماه‌ها ---
         # PPM دوره = مجموع خطاهای اپراتوریِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
-        tot = (detail.groupby(["زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM",
-                               "میانگین PPM خط (مبنا)"])
+        tot = (detail.groupby(["زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM"])
                .agg(تعداد_ماه=("ماه", "nunique"),
                     تعداد_اپراتور=("نام پرسنل", "nunique"),
                     تولید_سالم=("تولید سالم", "sum"),
                     تولید_همسنگ=("تولید همسنگ", "sum"),
                     تعداد_خطا=("تعداد خطا", "sum")).reset_index())
-        tot["PPM خط"] = np.where(tot["تولید_همسنگ"] > 0,
-                                 (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
-                                 np.nan)
+        tot["PPM میانگین"] = np.where(tot["تولید_همسنگ"] > 0,
+                                      (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
+                                      np.nan)
         if "عامل مسبب" in defects.columns:
             _ct = (_c.groupby(["زیر عملیات", "_گروه", "_بخش"])["تعداد خطا"].sum()
                    .unstack("_بخش", fill_value=0.0).reset_index()
@@ -1290,18 +1288,10 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             tot = tot.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
                                       "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
         tot = tot.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
-        # امتیاز متناظر با این PPM در گروهِ همان زیرعملیات
-        def _score(row):
-            g = str(row["گروه جدول PPM"] or "").strip()
-            if not g or pd.isna(row["PPM خط"]):
-                return np.nan
-            b = cfg["bands"]
-            b = b[b["گروه"].astype(str).str.strip() == g]
-            return C.ppm_score(row["PPM خط"], b)
-        tot["امتیاز PPM متناظر"] = tot.apply(_score, axis=1)
+        # (بدون مقایسه با میانگینِ اعلامی و بدون امتیازدهی — دستور کارفرما:
+        #  فقط PPM میانگینِ محاسبه‌شده از داده‌ها برای بررسی)
         tot.insert(0, "ماه", "کل دوره")
         agg["تعداد_ماه"] = np.nan
-        agg["امتیاز PPM متناظر"] = np.nan
         if "تعداد خطا (کل نام‌دار)" not in agg.columns:
             agg["تعداد خطا (کل نام‌دار)"] = np.nan
         if "تعداد خطا (عامل اپراتور)" not in agg.columns:
