@@ -150,6 +150,16 @@ def _sheet_with_zir(path: Path) -> pd.DataFrame:
     raise ValueError(f"هیچ شیتی با ستون‌های «زیر عملیات»/«زیر عملیات یونیک شده» در {path} یافت نشد")
 
 
+def _fix_parens(text: str) -> str:
+    """اصلاح پرانتز نامتوازن مثل «(ICT(NODES» → «ICT(NODES)»."""
+    if text.startswith("(") and "(" in text[1:]:
+        text = text[1:]
+    opens, closes = text.count("("), text.count(")")
+    if opens > closes:
+        text += ")" * (opens - closes)
+    return text
+
+
 def load_zir_map(path: Path) -> pd.DataFrame:
     raw, sheet = _sheet_with_zir(path)
     ren = {}
@@ -165,11 +175,48 @@ def load_zir_map(path: Path) -> pd.DataFrame:
             ren[c] = "خانواده زیرعملیات"
     raw = raw.rename(columns=ren)
     raw["زیر عملیات"] = raw["زیر عملیات"].map(norm)
-    raw["زیر عملیات یونیک شده"] = raw["زیر عملیات یونیک شده"].map(norm)
+    raw["زیر عملیات یونیک شده"] = (
+        raw["زیر عملیات یونیک شده"].map(norm).map(lambda v: _fix_parens(v) if isinstance(v, str) else v))
     raw["کد"] = raw.get("کد کالا", "").map(code_str)
     if "خانواده زیرعملیات" not in raw.columns:
         raw["خانواده زیرعملیات"] = ""
+    raw["خانواده زیرعملیات"] = raw["خانواده زیرعملیات"].map(lambda v: norm(v) or "")
     return raw[["زیر عملیات", "زیر عملیات یونیک شده", "کد", "خانواده زیرعملیات"]]
+
+
+def yunik_base(name: str) -> str:
+    """نام پایه بدون پسوند خط: «تکمیل کاری(کلید)» → «تکمیل کاری»."""
+    t = str(name).strip()
+    out = re.sub(r"\s*[（(][^()]*[)）]\s*$", "", t).strip()
+    return out or t
+
+
+def zir_resolution_maps(zir: pd.DataFrame) -> dict:
+    """ساختارهای لازم برای یونیک‌شدن با پسوندِ خط (فایل «زیر عملیات یونیک شده»).
+
+    خروجی:
+      by_code      : (زیرعملیات، کد کالا) → یونیک (با پسوند)
+      by_name_fam  : (زیرعملیات، خانواده) → یونیک (با پسوند)
+      suffixed_for : نام پایه → {خانواده: یونیک با پسوند}  (برای پسوندگذاری اهداف خطا)
+    """
+    by_code: dict = {}
+    by_name_fam: dict = {}
+    suffixed_for: dict = {}
+    for _, r in zir.iterrows():
+        z, y = r.get("زیر عملیات"), r.get("زیر عملیات یونیک شده")
+        if not isinstance(z, str) or not z.strip() or not isinstance(y, str) or not y.strip():
+            continue
+        z, y = z.strip(), y.strip()
+        code = str(r.get("کد") or "").strip()
+        fam = str(r.get("خانواده زیرعملیات") or "").strip()
+        if code:
+            by_code.setdefault((z, code), y)
+        if fam:
+            by_name_fam.setdefault((z, fam), y)
+        base = yunik_base(y)
+        suffixed_for.setdefault(base, {})
+        suffixed_for[base].setdefault(fam, y)
+    return {"by_code": by_code, "by_name_fam": by_name_fam, "suffixed_for": suffixed_for}
 
 
 def load_parts(path: Path) -> set:

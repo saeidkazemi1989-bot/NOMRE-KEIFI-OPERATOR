@@ -78,7 +78,9 @@ def load_config() -> dict:
 # مرحله ۱: آماده‌سازی تولید
 # ---------------------------------------------------------------------------
 def prepare_production(perf: pd.DataFrame, groups: pd.DataFrame,
-                       cfg: dict, coef: "pd.DataFrame | None" = None) -> pd.DataFrame:
+                       cfg: dict, coef: "pd.DataFrame | None" = None,
+                       zir_maps: "dict | None" = None,
+                       family: "tuple | None" = None) -> pd.DataFrame:
     df = perf.merge(groups[["کد", "نام محصول", "خانواده محصول", "گروه محصول نهایی", "برنچ"]],
                     on="کد", how="left")
     for c in ("خانواده محصول", "گروه محصول نهایی", "برنچ"):
@@ -96,10 +98,40 @@ def prepare_production(perf: pd.DataFrame, groups: pd.DataFrame,
     df["نام محصول"] = df["نام محصول"].fillna("نامشخص")
     df["خانواده محصول"] = df["خانواده محصول"].fillna("نامشخص")
 
-    # زیرعملیات یونیک شده
+    # خانواده بر اساس شیت نگاشت زیرعملیات (مبنای پسوندِ خط)
+    by_code, by_name = family or ({}, {})
+    df["خانواده زیرعملیات"] = [C.resolve_family(r["کد"], r.get("خانواده محصول"),
+                                               r.get("نام محصول"), by_code, by_name)
+                              for _, r in df.iterrows()]
+
+    # --- زیرعملیات یونیک شده با پسوندِ خط (فایل «زیر عملیات یونیک شده») ---
+    # ۱) تطبیق (زیرعملیات، کد کالا)   ۲) تطبیق (زیرعملیات، خانواده)
+    # ۳) پسوندِ خط بر اساس خانواده   ۴) نگاشت نامی ساده (بدون پسوند)
     zmap = cfg["zir"]
     key_name = {(r["زیر عملیات"]): r["زیر عملیات یونیک شده"] for _, r in zmap.iterrows()}
-    df["زیر عملیات یونیک شده"] = df["زیر عملیات"].map(key_name).fillna(df["زیر عملیات"])
+    sfx_for = (zir_maps or {}).get("suffixed_for", {})
+    by_zcode = (zir_maps or {}).get("by_code", {})
+    by_zfam = (zir_maps or {}).get("by_name_fam", {})
+
+    def pick_yunik(zir, code, fam):
+        v = by_zcode.get((str(zir).strip(), str(code).strip()))
+        if v:
+            return v
+        v = by_zfam.get((str(zir).strip(), fam))
+        if v:
+            return v
+        base = key_name.get(zir)
+        if not base:
+            return zir
+        m = sfx_for.get(base)
+        if m:
+            v = m.get(fam) or (m.get("") if len(set(m.values())) == 1 else None)
+            if v:
+                return v
+        return base
+
+    df["زیر عملیات یونیک شده"] = [pick_yunik(z, c, f) for z, c, f in
+                                 zip(df["زیر عملیات"], df["کد"], df["خانواده زیرعملیات"])]
     # ردیف‌های بدون زیرعملیات یا بدون کد پرسنلی نباید در گروه‌بندی حذف شوند
     df["زیر عملیات یونیک شده"] = (df["زیر عملیات یونیک شده"].fillna("تعیین‌نشده")
                                   .replace("", "تعیین‌نشده"))
@@ -182,10 +214,26 @@ PART_RULE_MODE = "top"
 PART_TARGET = "قطعه گذاری ماشینی"   # زیرعملیاتِ خط SMD
 
 
+def suffix_with_family(target, fam, zir_maps: "dict | None") -> str:
+    """افزودن پسوندِ خط به هدفِ قاعده بر اساس خانواده.
+
+    مثال: هدف «تکمیل کاری» + خانواده Switch → «تکمیل کاری(کلید)».
+    اگر پسوندی برای آن خانواده تعریف نشده باشد، همان نام پایه برمی‌گردد.
+    """
+    if not target or not zir_maps:
+        return target
+    m = zir_maps.get("suffixed_for", {}).get(str(target).strip())
+    if not m:
+        return target
+    v = m.get(fam) or (m.get("") if len(set(m.values())) == 1 else None)
+    return v or target
+
+
 def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
                    insp: "pd.DataFrame | None" = None,
                    family: "dict | None" = None,
-                   parts: "set | None" = None) -> pd.DataFrame:
+                   parts: "set | None" = None,
+                   zir_maps: "dict | None" = None) -> pd.DataFrame:
     # هر ردیفی که در ستون «اپراتور مسبب ایراد» نام دارد به نامِ همان نفر حساب
     # می‌شود — فارغ از اینکه عامل مسبب چه چیزی قید شده باشد (ممکن است عامل
     # «تجهیزات» یا «مواد اولیه» باشد ولی نام اپراتور هم درج شده باشد)
@@ -280,6 +328,11 @@ def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
             d.loc[sel, "زیر عملیات هدف"] = PART_TARGET
             d.loc[sel, "روش انتساب"] = "فایل قطعات (خط SMD)"
 
+    # پسوندِ خط (مثل «تکمیل کاری(کلید)») بر اساس خانوادهٔ همان ردیف
+    if zir_maps:
+        d["زیر عملیات هدف"] = [suffix_with_family(t, f, zir_maps)
+                              for t, f in zip(d["زیر عملیات هدف"], d["خانواده زیرعملیات"])]
+
     d["نقش در خطا"] = "اپراتور مسبب"
     d["استفاده از فایل بازرس"] = False   # انتسابِ خطای اپراتور فقط از محصول/نوع عیب
     return d
@@ -287,7 +340,8 @@ def prepare_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
 
 def prepare_inspector_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dict,
                               insp: "pd.DataFrame",
-                              family: "dict | None" = None) -> pd.DataFrame:
+                              family: "dict | None" = None,
+                              zir_maps: "dict | None" = None) -> pd.DataFrame:
     """خطاهایی که در ستون «بازرس مسبب ایراد» نام دارند.
 
     این خطاها یک‌بار هم به نامِ بازرس ثبت می‌شوند و زیرعملیات‌شان از فایل
@@ -330,6 +384,10 @@ def prepare_inspector_defects(qual: pd.DataFrame, groups: pd.DataFrame, cfg: dic
         or (INSPECTOR_PROC.get(str(f).strip()) or [""])[0]
         for l, f in zip(d["خط (از فایل بازرس)"], d["فرآیند (از فایل بازرس)"])
     ]
+    # پسوندِ خط برای هدفِ بازرس هم بر اساس خانوادهٔ محصول اعمال می‌شود
+    if zir_maps:
+        d["زیر عملیات هدف"] = [suffix_with_family(t, f, zir_maps)
+                              for t, f in zip(d["زیر عملیات هدف"], d["خانواده زیرعملیات"])]
     d["روش انتساب"] = "فایل اسامی بازرس (خط/فرآیند بازرس)"
     # نقشِ بازرس جایگزین نقشِ اپراتور می‌شود تا به نامِ خودِ بازرس ثبت شود
     d["اپراتور"] = d["بازرس"]
@@ -448,15 +506,34 @@ def attribute_defects(defects: pd.DataFrame, prod_index: pd.DataFrame,
             cand_month = by_month.get(key_month, {})
             method = r["روش انتساب"]
             chosen = None
+
+            def _variant(t, cand):
+                """تطبیق هدف با نام پسوندی/پایه (مثلاً «تکمیل کاری» ↔ «تکمیل کاری(کلید)»)."""
+                if not t or not cand:
+                    return None
+                if t in cand:
+                    return t
+                pref = str(t) + "("
+                v = {k for k in cand if str(k).startswith(pref)}
+                if len(v) == 1:
+                    return next(iter(v))
+                if "(" in t and str(t).endswith(")"):
+                    base = str(t)[: str(t).rfind("(")].strip()
+                    if base in cand:
+                        return base
+                return None
+
             if bool(r.get("استفاده از فایل بازرس", False)) and target:
                 # دستور کارفرما: خطای بازرس همیشه به زیرعملیاتِ خطِ خودِ بازرس
                 # منتسب می‌شود (بازرس کنترل چشمی → کنترل چشمی، بازرس SMD → خط SMD)
                 # و جابه‌جا شدن آن به «ایستگاه غالب» ممنوع است.
-                chosen = target
-            elif target and cand_prod and target in cand_prod:
-                chosen = target
-            elif target and cand_month and target in cand_month:
-                chosen = target
+                chosen = _variant(target, cand_prod) or _variant(target, cand_month) or target
+                if chosen != target:
+                    method += f" ({chosen})"
+            elif target and cand_prod and _variant(target, cand_prod):
+                chosen = _variant(target, cand_prod)
+            elif target and cand_month and _variant(target, cand_month):
+                chosen = _variant(target, cand_month)
                 method += " (از کل ماه)"
             else:
                 # زنجیره جایگزین‌ها
@@ -1149,6 +1226,43 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                                  np.nan)
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"])
 
+        # --- تفکیک ایرادهای نام‌دار: عامل اپراتور در برابر نام‌دار با عامل دیگر ---
+        # (دستور کارفرما: یک PPM کلِ «ایرادهای دارای نام» + جداگانه تعدادِ
+        #  «مسبب اپراتور» و «اسم دارد ولی عامل مسبب چیز دیگری است»)
+        _op_col = "عامل مسبب"
+        if _op_col in defects.columns:
+            _c = defects.copy()
+            _c["_بخش"] = np.where(_c[_op_col].astype(str).str.strip() == "اپراتور",
+                                 "op", "other")
+            # گروه هر خطا = گروهِ همان ردیف جزئیات که خطا در آن شمرده شده است
+            # (اگر چند ردیف تولید باشد، همان ردیفِ با بیشترین همسنگ که خطا رویش
+            #  مانده — منطقِ «خطای هم‌نام»)
+            _keep = (detail.sort_values("تولید همسنگ", ascending=False)
+                     .drop_duplicates(["ماه", "نام پرسنل", "زیر عملیات یونیک شده"],
+                                      keep="first"))
+            _gmap = {(r["ماه"], r["نام پرسنل"], r["زیر عملیات یونیک شده"]): r["گروه جدول PPM"]
+                     for _, r in _keep.iterrows()}
+            _lk = build_ppm_lookup(cfg)
+            _c["_گروه"] = [_gmap.get((m, o, z)) or ppm_group_for(z, f, _lk) or ""
+                           for m, o, z, f in zip(_c["ماه"], _c["اپراتور"],
+                                                 _c["زیر عملیات"], _c["خانواده محصول"])]
+            _cm = (_c.groupby(["ماه", "زیر عملیات", "_گروه", "_بخش"])["تعداد خطا"].sum()
+                   .unstack("_بخش", fill_value=0.0).reset_index()
+                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده",
+                                    "_گروه": "گروه جدول PPM"}))
+            for _k in ("op", "other"):
+                if _k not in _cm.columns:
+                    _cm[_k] = 0.0
+            agg = agg.merge(_cm[["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "op", "other"]],
+                            on=["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM"], how="left")
+            agg["op"] = agg["op"].fillna(0.0)
+            agg["other"] = agg["other"].fillna(0.0)
+            agg = agg.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
+                                      "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
+            agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
+        else:
+            agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
+
         # --- کل دوره: PPM میانگینِ هر زیرعملیات در مجموعِ ماه‌ها ---
         # PPM دوره = مجموع خطاهای اپراتوریِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
         tot = (detail.groupby(["زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM",
@@ -1161,6 +1275,21 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         tot["PPM خط"] = np.where(tot["تولید_همسنگ"] > 0,
                                  (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
                                  np.nan)
+        if "عامل مسبب" in defects.columns:
+            _ct = (_c.groupby(["زیر عملیات", "_گروه", "_بخش"])["تعداد خطا"].sum()
+                   .unstack("_بخش", fill_value=0.0).reset_index()
+                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده",
+                                    "_گروه": "گروه جدول PPM"}))
+            for _k in ("op", "other"):
+                if _k not in _ct.columns:
+                    _ct[_k] = 0.0
+            tot = tot.merge(_ct[["زیر عملیات یونیک شده", "گروه جدول PPM", "op", "other"]],
+                            on=["زیر عملیات یونیک شده", "گروه جدول PPM"], how="left")
+            tot["op"] = tot["op"].fillna(0.0)
+            tot["other"] = tot["other"].fillna(0.0)
+            tot = tot.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
+                                      "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
+        tot = tot.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
         # امتیاز متناظر با این PPM در گروهِ همان زیرعملیات
         def _score(row):
             g = str(row["گروه جدول PPM"] or "").strip()
@@ -1173,6 +1302,12 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         tot.insert(0, "ماه", "کل دوره")
         agg["تعداد_ماه"] = np.nan
         agg["امتیاز PPM متناظر"] = np.nan
+        if "تعداد خطا (کل نام‌دار)" not in agg.columns:
+            agg["تعداد خطا (کل نام‌دار)"] = np.nan
+        if "تعداد خطا (عامل اپراتور)" not in agg.columns:
+            agg["تعداد خطا (عامل اپراتور)"] = np.nan
+        if "تعداد خطا (نام‌دار، عامل دیگر)" not in agg.columns:
+            agg["تعداد خطا (نام‌دار، عامل دیگر)"] = np.nan
         agg = pd.concat([tot, agg], ignore_index=True)
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"],
                               key=lambda c: c.map(
@@ -1365,13 +1500,18 @@ def main() -> None:
     lookup = build_ppm_lookup(cfg)
 
     coef_raw = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
-    prod = prepare_production(perf, groups, cfg, coef_raw)
     fam_by_code = C.load_family_maps(ROOT / C.DATA_FILES["zir"])
+    zir_map_df = C.load_zir_map(ROOT / C.DATA_FILES["zir"])
+    zir_maps = C.zir_resolution_maps(zir_map_df)
+    prod = prepare_production(perf, groups, cfg, coef_raw,
+                              zir_maps=zir_maps, family=fam_by_code)
     parts_smd = C.load_parts(ROOT / C.DATA_FILES["part"])
     if parts_smd:
         print(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه")
-    defects = prepare_defects(qual, groups, cfg, insp, fam_by_code, parts_smd)
-    insp_defects = prepare_inspector_defects(qual, groups, cfg, insp)
+    defects = prepare_defects(qual, groups, cfg, insp, fam_by_code, parts_smd,
+                              zir_maps=zir_maps)
+    insp_defects = prepare_inspector_defects(qual, groups, cfg, insp,
+                                             zir_maps=zir_maps)
     n_insp_def = len(insp_defects)
     n_insp_units = float(insp_defects["تعداد خطا"].sum()) if n_insp_def else 0.0
     if n_insp_def:
