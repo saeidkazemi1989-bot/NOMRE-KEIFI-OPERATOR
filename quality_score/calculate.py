@@ -1212,9 +1212,9 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             lg.to_excel(writer, sheet_name="عیوب بر اساس خط", index=False)
             autosize(writer.sheets["عیوب بر اساس خط"], lg)
 
-        # --- میانگین PPM به تفکیک زیرعملیات (فقط از داده‌ها؛ بدون مبنا و بدون امتیاز) ---
-        grp_cols = ["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM"]
-        agg = (detail.groupby(grp_cols)
+        # --- میانگین PPM به تفکیک زیرعملیات (فقط از داده‌ها؛ بدون گروه/مبنا/امتیاز) ---
+        # یک ردیف برای هر زیرعملیات یونیک‌شده در هر ماه + ردیف «کل دوره» برای هر زیرعملیات
+        agg = (detail.groupby(["ماه", "زیر عملیات یونیک شده"])
                .agg(تعداد_اپراتور=("نام پرسنل", "nunique"),
                     تولید_سالم=("تولید سالم", "sum"),
                     تولید_همسنگ=("تولید همسنگ", "sum"),
@@ -1223,48 +1223,30 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
         agg["PPM میانگین"] = np.where(agg["تولید_همسنگ"] > 0,
                                       (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
                                       np.nan)
-        agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"])
 
         # --- تفکیک ایرادهای نام‌دار: عامل اپراتور در برابر نام‌دار با عامل دیگر ---
-        # (دستور کارفرما: یک PPM کلِ «ایرادهای دارای نام» + جداگانه تعدادِ
-        #  «مسبب اپراتور» و «اسم دارد ولی عامل مسبب چیز دیگری است»)
         _op_col = "عامل مسبب"
         if _op_col in defects.columns:
             _c = defects.copy()
             _c["_بخش"] = np.where(_c[_op_col].astype(str).str.strip() == "اپراتور",
                                  "op", "other")
-            # گروه هر خطا = گروهِ همان ردیف جزئیات که خطا در آن شمرده شده است
-            # (اگر چند ردیف تولید باشد، همان ردیفِ با بیشترین همسنگ که خطا رویش
-            #  مانده — منطقِ «خطای هم‌نام»)
-            _keep = (detail.sort_values("تولید همسنگ", ascending=False)
-                     .drop_duplicates(["ماه", "نام پرسنل", "زیر عملیات یونیک شده"],
-                                      keep="first"))
-            _gmap = {(r["ماه"], r["نام پرسنل"], r["زیر عملیات یونیک شده"]): r["گروه جدول PPM"]
-                     for _, r in _keep.iterrows()}
-            _lk = build_ppm_lookup(cfg)
-            _c["_گروه"] = [_gmap.get((m, o, z)) or ppm_group_for(z, f, _lk) or ""
-                           for m, o, z, f in zip(_c["ماه"], _c["اپراتور"],
-                                                 _c["زیر عملیات"], _c["خانواده محصول"])]
-            _cm = (_c.groupby(["ماه", "زیر عملیات", "_گروه", "_بخش"])["تعداد خطا"].sum()
+            _cm = (_c.groupby(["ماه", "زیر عملیات", "_بخش"])["تعداد خطا"].sum()
                    .unstack("_بخش", fill_value=0.0).reset_index()
-                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده",
-                                    "_گروه": "گروه جدول PPM"}))
+                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده"}))
             for _k in ("op", "other"):
                 if _k not in _cm.columns:
                     _cm[_k] = 0.0
-            agg = agg.merge(_cm[["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM", "op", "other"]],
-                            on=["ماه", "زیر عملیات یونیک شده", "گروه جدول PPM"], how="left")
+            agg = agg.merge(_cm[["ماه", "زیر عملیات یونیک شده", "op", "other"]],
+                            on=["ماه", "زیر عملیات یونیک شده"], how="left")
             agg["op"] = agg["op"].fillna(0.0)
             agg["other"] = agg["other"].fillna(0.0)
             agg = agg.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
                                       "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
-            agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
-        else:
-            agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
+        agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
 
-        # --- کل دوره: PPM میانگینِ هر زیرعملیات در مجموعِ ماه‌ها ---
-        # PPM دوره = مجموع خطاهای اپراتوریِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
-        tot = (detail.groupby(["زیر عملیات یونیک شده", "گروه جدول PPM", "عنوان گروه PPM"])
+        # --- کل دوره: میانگین PPM هر زیرعملیات در مجموعِ ماه‌ها ---
+        # PPM دوره = مجموع خطاهای نام‌دارِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
+        tot = (detail.groupby(["زیر عملیات یونیک شده"])
                .agg(تعداد_ماه=("ماه", "nunique"),
                     تعداد_اپراتور=("نام پرسنل", "nunique"),
                     تولید_سالم=("تولید سالم", "sum"),
@@ -1274,30 +1256,30 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                                       (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
                                       np.nan)
         if "عامل مسبب" in defects.columns:
-            _ct = (_c.groupby(["زیر عملیات", "_گروه", "_بخش"])["تعداد خطا"].sum()
+            _ct = (_c.groupby(["زیر عملیات", "_بخش"])["تعداد خطا"].sum()
                    .unstack("_بخش", fill_value=0.0).reset_index()
-                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده",
-                                    "_گروه": "گروه جدول PPM"}))
+                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده"}))
             for _k in ("op", "other"):
                 if _k not in _ct.columns:
                     _ct[_k] = 0.0
-            tot = tot.merge(_ct[["زیر عملیات یونیک شده", "گروه جدول PPM", "op", "other"]],
-                            on=["زیر عملیات یونیک شده", "گروه جدول PPM"], how="left")
+            tot = tot.merge(_ct[["زیر عملیات یونیک شده", "op", "other"]],
+                            on="زیر عملیات یونیک شده", how="left")
             tot["op"] = tot["op"].fillna(0.0)
             tot["other"] = tot["other"].fillna(0.0)
             tot = tot.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
                                       "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
         tot = tot.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
-        # (بدون مقایسه با میانگینِ اعلامی و بدون امتیازدهی — دستور کارفرما:
-        #  فقط PPM میانگینِ محاسبه‌شده از داده‌ها برای بررسی)
+        # (بدون مقایسه با میانگینِ اعلامی و بدون امتیازدهی — فقط اعداد واقعی داده‌ها)
         tot.insert(0, "ماه", "کل دوره")
         agg["تعداد_ماه"] = np.nan
-        if "تعداد خطا (کل نام‌دار)" not in agg.columns:
-            agg["تعداد خطا (کل نام‌دار)"] = np.nan
-        if "تعداد خطا (عامل اپراتور)" not in agg.columns:
-            agg["تعداد خطا (عامل اپراتور)"] = np.nan
-        if "تعداد خطا (نام‌دار، عامل دیگر)" not in agg.columns:
-            agg["تعداد خطا (نام‌دار، عامل دیگر)"] = np.nan
+
+        # ترتیب تمیز ستون‌ها (بدون «گروه جدول PPM» و «عنوان گروه PPM»)
+        _col_order = ["ماه", "زیر عملیات یونیک شده", "تعداد_ماه", "تعداد_اپراتور",
+                      "تولید_سالم", "تولید_همسنگ", "تعداد خطا (کل نام‌دار)",
+                      "تعداد خطا (عامل اپراتور)", "تعداد خطا (نام‌دار، عامل دیگر)",
+                      "PPM میانگین"]
+        tot = tot[[c for c in _col_order if c in tot.columns]]
+        agg = agg[[c for c in _col_order if c in agg.columns]]
         agg = pd.concat([tot, agg], ignore_index=True)
         agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"],
                               key=lambda c: c.map(
