@@ -351,11 +351,11 @@ def upsert(path: Path, df: pd.DataFrame, key_cols: list[str]) -> pd.DataFrame:
 
 
 def main() -> None:
-    perf = C.load_performance(ROOT / C.DATA_FILES["perf"])
-    groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
-    zir_map = C.load_zir_map(ROOT / C.DATA_FILES["zir"])
-    coef = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
-    ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
+    perf = C.load_performance(C.data_path(ROOT, "perf"))
+    groups, dup_groups = C.load_product_groups(C.data_path(ROOT, "group"))
+    zir_map = C.load_zir_map(C.data_path(ROOT, "zir"))
+    coef = C.load_coefficients(C.data_path(ROOT, "coef"))
+    ppm_groups, ppm_bands = C.parse_ppm_table(C.data_path(ROOT, "ppm"))
 
     ppm_groups.to_csv(CONFIG / "ppm_groups.csv", index=False, encoding="utf-8-sig")
     ppm_bands.to_csv(CONFIG / "ppm_bands.csv", index=False, encoding="utf-8-sig")

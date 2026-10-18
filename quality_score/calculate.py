@@ -156,7 +156,7 @@ def build_coef_resolver(cfg: dict, coef: "pd.DataFrame | None" = None):
     (خانواده محصول، زیرعملیات) <- پیش‌فرض ۱
     """
     if coef is None:
-        coef = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
+        coef = C.load_coefficients(C.data_path(ROOT, "coef"))
     manual = {}
     for _, r in cfg["zarib"].iterrows():
         v = str(r.get("ضریب مصرفی", "")).strip()
@@ -1619,8 +1619,8 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
         OUTPUT.mkdir(parents=True, exist_ok=True)
 
     progress("در حال خواندن داده‌ها ...")
-    perf = C.load_performance(ROOT / C.DATA_FILES["perf"])
-    qual_raw = C.load_quality(ROOT / C.DATA_FILES["quality"])
+    perf = C.load_performance(C.data_path(ROOT, "perf"))
+    qual_raw = C.load_quality(C.data_path(ROOT, "quality"))
 
     # --- بررسی ردیف‌های کاملاً تکراریِ فایل کیفیت (ثبت تکراری = باگ) ---
     dup_extra = int(qual_raw["تکراری_اضافی"].sum())
@@ -1630,22 +1630,22 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
     # اصلاح نام‌های اشتباه ثبت‌شده (مثل «سمیه رحیمی کرد خوردی» → «سمیه رحیمی»)
     qual = apply_name_aliases(qual, load_name_aliases())
-    groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
-    ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
-    insp = C.load_inspectors(ROOT / C.DATA_FILES["insp"])
+    groups, dup_groups = C.load_product_groups(C.data_path(ROOT, "group"))
+    ppm_groups, ppm_bands = C.parse_ppm_table(C.data_path(ROOT, "ppm"))
+    insp = C.load_inspectors(C.data_path(ROOT, "insp"))
     progress(f"اسامی بازرس: {len(insp)} نفر")
     cfg = load_config()
     cfg["bands"] = ppm_bands
     cfg["groups"] = ppm_groups
     lookup = build_ppm_lookup(cfg)
 
-    coef_raw = C.load_coefficients(ROOT / C.DATA_FILES["coef"])
-    fam_by_code = C.load_family_maps(ROOT / C.DATA_FILES["zir"])
-    zir_map_df = C.load_zir_map(ROOT / C.DATA_FILES["zir"])
+    coef_raw = C.load_coefficients(C.data_path(ROOT, "coef"))
+    fam_by_code = C.load_family_maps(C.data_path(ROOT, "zir"))
+    zir_map_df = C.load_zir_map(C.data_path(ROOT, "zir"))
     zir_maps = C.zir_resolution_maps(zir_map_df)
     prod = prepare_production(perf, groups, cfg, coef_raw,
                               zir_maps=zir_maps, family=fam_by_code)
-    parts_smd = C.load_parts(ROOT / C.DATA_FILES["part"])
+    parts_smd = C.load_parts(C.data_path(ROOT, "part"))
     if parts_smd:
         progress(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه")
     defects = prepare_defects(qual, groups, cfg, insp, fam_by_code, parts_smd,

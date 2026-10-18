@@ -29,6 +29,41 @@ _AR_TO_FA = str.maketrans({"ي": "ی", "ك": "ک", "ۀ": "ه", "ة": "ه", "ۆ":
 # ---------------------------------------------------------------------------
 # پیدا کردن خودکار پوشه‌ی داده‌ها (مهم برای ویندوز و مسیرهای تو در تو)
 # ---------------------------------------------------------------------------
+def _base_name(name: str) -> str:
+    """نام فایل بدون شماره/نسخهٔ انتهایی: «کارایی پرسنل (1)» → «کارایی پرسنل»."""
+    stem = Path(name).stem
+    base = re.sub(r"[\s._\-]*[\(\[]?\d+[\)\]]?\s*$", "", stem).strip()
+    return base or stem
+
+
+def resolve_data_file(root: "Path | str", name: str) -> "Path | None":
+    """پیدا کردن فایل داده حتی اگر شمارهٔ انتهای اسم عوض شده باشد.
+
+    «کارایی پرسنل (1).xlsx» → «کارایی پرسنل (2).xlsx» هم قبول است.
+    بین چند نسخه، تازه‌ترین (بیشترین زمان تغییر) انتخاب می‌شود.
+    """
+    root = Path(root)
+    exact = root / name
+    if exact.exists():
+        return exact
+    base = _base_name(name)
+    cands = [p for p in root.glob("*.xlsx")
+             if p.name != name and _base_name(p.name) == base]
+    if not cands:
+        return None
+    cands.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+    return cands[0]
+
+
+def data_path(root: "Path | str", key: str) -> Path:
+    """مسیر فایل دادهٔ کلید داده (با تشخیص شمارهٔ متغیر)."""
+    p = resolve_data_file(root, DATA_FILES[key])
+    if p is None:
+        raise FileNotFoundError(
+            f"فایل «{DATA_FILES[key]}» (یا نسخهٔ دیگر آن) در «{root}» پیدا نشد.")
+    return p
+
+
 def find_root(start: "Path | None" = None) -> Path:
     """بالا می‌رود تا اولین پوشه‌ای را پیدا کند که فایل‌های داده در آن است.
 
@@ -38,15 +73,16 @@ def find_root(start: "Path | None" = None) -> Path:
     here = (start or Path(__file__).resolve()).parent
     candidates = [here, *here.parents]
     for d in candidates:
-        if any((d / name).exists() for name in DATA_FILES.values()):
+        if any(resolve_data_file(d, name) for name in DATA_FILES.values()):
             return d
     # fallback: دو پوشه بالاتر (حالت استاندارد مخزن)
     return here.parent if here.parent != here else here
 
 
 def missing_data_files(root: Path) -> list:
-    """لیست فایل‌های داده‌ای که در پوشه‌ی داده‌ها پیدا نشده‌اند."""
-    return [name for name in DATA_FILES.values() if not (root / name).exists()]
+    """فایل‌های داده‌ای که نه با اسم دقیق و نه با شمارهٔ متغیر پیدا شدند."""
+    return [name for name in DATA_FILES.values()
+            if resolve_data_file(root, name) is None]
 
 
 def setup_utf8_console() -> None:

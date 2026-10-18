@@ -37,9 +37,9 @@ def data_fingerprint(root: Path) -> str:
     """اثر انگشت فایل‌های ورودی (زمان آخرین تغییر) برای کش شدن نتایج."""
     parts = []
     for name in C.DATA_FILES.values():
-        f = root / name
-        if f.exists():
-            parts.append(f"{name}:{f.stat().st_mtime_ns}")
+        f = C.resolve_data_file(root, name)   # شمارهٔ انتهای اسم متغیر باشد هم پیدا می‌شود
+        if f is not None:
+            parts.append(f"{f.name}:{f.stat().st_mtime_ns}")
     return "|".join(parts)
 
 
@@ -70,9 +70,14 @@ with st.sidebar:
     root = Path(folder.strip() or HERE)
     missing = C.missing_data_files(root)
     if missing:
-        st.error("این فایل‌ها پیدا نشدند:\n" + "\n".join(f"• {m}" for m in missing))
+        st.error("این فایل‌ها پیدا نشدند (شمارهٔ انتهای اسم فرقی نمی‌کند):\n"
+                 + "\n".join(f"• {m}" for m in missing))
     else:
         st.success("همه فایل‌های ورودی موجود است ✅")
+        for key, label in (("perf", "کارایی"), ("quality", "کیفیت")):
+            f = C.resolve_data_file(root, C.DATA_FILES[key])
+            if f is not None and f.name != C.DATA_FILES[key]:
+                st.caption(f"({label} از فایل «{f.name}» خوانده می‌شود)")
     month = st.text_input("فقط یک ماه (مثل 1405/03 — خالی = همه ماه‌ها)", value="")
     month = month.strip() or None
     if st.button("▶ اجرای محاسبه", type="primary", use_container_width=True,
