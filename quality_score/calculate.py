@@ -34,6 +34,11 @@ C.setup_utf8_console()
 
 ROOT = C.find_root()
 CONFIG = ROOT / "config"
+
+
+def _print_progress(msg, pct=None):
+    """پیش‌فرضِ گزارش پیشرفت: فقط چاپ پیام (برای خط فرمان)."""
+    print(msg)
 OUTPUT = ROOT / "output"
 OUTPUT.mkdir(parents=True, exist_ok=True)
 
@@ -888,7 +893,7 @@ def build_master(summary: pd.DataFrame, detail: pd.DataFrame) -> pd.DataFrame:
     return out
 
 def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
-                 cfg: dict) -> dict:
+                 cfg: dict, progress=None) -> dict:
     bands = cfg["bands"]
     groups = cfg["groups"]
 
@@ -977,8 +982,15 @@ def build_report(prod: pd.DataFrame, defects: pd.DataFrame, lookup: dict,
 
     # --- خلاصه ماهانه هر اپراتور -------------------------------------------
     rows = []
-    for (mo, code_v, op), g in detail.groupby(["ماه", "کد پرسنلی", "نام پرسنل"],
+    _grp_keys = ["ماه", "کد پرسنلی", "نام پرسنل"]
+    _ops_total = detail.groupby(_grp_keys, dropna=False).ngroups
+    _i = 0
+    for (mo, code_v, op), g in detail.groupby(_grp_keys,
                                               dropna=False):  # نام‌های تکراری جدا می‌مانند
+        _i += 1
+        if progress is not None and _i % 25 == 0:
+            progress(f"امتیازدهی اپراتورها: {_i:,} از {_ops_total:,}",
+                     40 + int(50 * _i / max(_ops_total, 1)))
         tot_salim = g["تولید سالم"].sum()
         tot_ham = g["تولید همسنگ"].sum()
         tot_err = g["تعداد خطا"].sum()
@@ -1272,7 +1284,8 @@ def build_ppm_sheet(detail: pd.DataFrame, defects: pd.DataFrame,
 
 def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                  prod: pd.DataFrame, cfg: dict, months: list, path: Path,
-                 dup_report: "pd.DataFrame | None" = None) -> None:
+                 dup_report: "pd.DataFrame | None" = None,
+                 progress=_print_progress) -> None:
     detail = report["detail"]
     summary = report["summary"]
 
@@ -1323,13 +1336,13 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                         else:
                             cell.number_format = "#,##0"
 
-    print(f"در حال نوشتن فایل اکسل ({path.name}) — ۱۷ برگه؛ چند دقیقه طول می‌کشد ...", flush=True)
+    progress(f"در حال نوشتن فایل اکسل ({path.name}) — ۱۷ برگه", 0)
     _sheet_no = [0]
 
     def _sheet_done(name: str) -> None:
         """گزارش پیشرفت برگه‌به‌برگه تا معلوم باشد برنامه زنده است."""
         _sheet_no[0] += 1
-        print(f"  برگه {_sheet_no[0]}/۱۷: {name}", flush=True)
+        progress(f"برگه {_sheet_no[0]}/۱۷: {name}", int(_sheet_no[0] / 17 * 100))
 
     with pd.ExcelWriter(path, engine="openpyxl") as writer:
         # --- برگه جامع (اصلی و اول) ---
@@ -1508,7 +1521,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             ws.sheet_view.rightToLeft = True
             ws.freeze_panes = "A2"
 
-    print("فایل اکسل ذخیره شد ✓", flush=True)
+    progress("فایل اکسل ذخیره شد ✓", 100)
 
 
 
@@ -1606,7 +1619,9 @@ def write_fill_templates(prod: pd.DataFrame, cfg: dict, out_dir: Path) -> None:
 
 # ---------------------------------------------------------------------------
 def compute(month_filter: str | None = None, root: "Path | None" = None,
-            progress=print) -> dict:
+            progress=None) -> dict:
+    if progress is None:
+        progress = _print_progress
     """اجرای کامل محاسبه (بدون نوشتن فایل اکسل).
 
     خروجی: دیکشنری با report (summary/detail)، defects، unnamed، prod، cfg،
@@ -1618,7 +1633,7 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
         OUTPUT = ROOT / "output"
         OUTPUT.mkdir(parents=True, exist_ok=True)
 
-    progress("در حال خواندن داده‌ها ...")
+    progress("در حال خواندن داده‌ها ...", 3)
     perf = C.load_performance(C.data_path(ROOT, "perf"))
     qual_raw = C.load_quality(C.data_path(ROOT, "quality"))
 
@@ -1626,14 +1641,14 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     dup_extra = int(qual_raw["تکراری_اضافی"].sum())
     dup_rows = qual_raw[qual_raw["در_گروه_تکراری"]].copy()
     progress(f"ردیف‌های تکراریِ فایل کیفیت: {len(dup_rows):,} ردیف درگیر | "
-             f"{dup_extra:,} ردیف اضافی حذف شد")
+             f"{dup_extra:,} ردیف اضافی حذف شد", 6)
     qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
     # اصلاح نام‌های اشتباه ثبت‌شده (مثل «سمیه رحیمی کرد خوردی» → «سمیه رحیمی»)
     qual = apply_name_aliases(qual, load_name_aliases())
     groups, dup_groups = C.load_product_groups(C.data_path(ROOT, "group"))
     ppm_groups, ppm_bands = C.parse_ppm_table(C.data_path(ROOT, "ppm"))
     insp = C.load_inspectors(C.data_path(ROOT, "insp"))
-    progress(f"اسامی بازرس: {len(insp)} نفر")
+    progress(f"اسامی بازرس: {len(insp)} نفر", 9)
     cfg = load_config()
     cfg["bands"] = ppm_bands
     cfg["groups"] = ppm_groups
@@ -1647,7 +1662,7 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
                               zir_maps=zir_maps, family=fam_by_code)
     parts_smd = C.load_parts(C.data_path(ROOT, "part"))
     if parts_smd:
-        progress(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه")
+        progress(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه", 14)
     defects = prepare_defects(qual, groups, cfg, insp, fam_by_code, parts_smd,
                               zir_maps=zir_maps)
     insp_defects = prepare_inspector_defects(qual, groups, cfg, insp,
@@ -1658,20 +1673,20 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
         keep = [c for c in defects.columns if c in insp_defects.columns]
         defects = pd.concat([defects, insp_defects[keep]], ignore_index=True)
         progress(f"خطاهای بازرس (ثبت‌شده به نام بازرس): {n_insp_def:,} ردیف "
-                 f"(جمع {n_insp_units:.0f})")
+                 f"(جمع {n_insp_units:.0f})", 24)
 
     if month_filter:
         prod = prod[prod["ماه"] == month_filter]
         defects = defects[defects["ماه"] == month_filter]
 
     # شاخص تولید برای انتساب خطا
-    progress("انتساب خطاها به زیرعملیات‌ها ...")
+    progress("انتساب خطاها به زیرعملیات‌ها ...", 34)
     prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"],
                                dropna=False)["تولید همسنگ"].sum())
     defects = attribute_defects(defects, prod_index.to_dict(), load_aliases(cfg))
 
-    progress("محاسبه گزارش و امتیازها (چند دقیقه طول می‌کشد) ...")
-    report = build_report(prod, defects, lookup, cfg)
+    progress("محاسبه گزارش و امتیازها ...", 40)
+    report = build_report(prod, defects, lookup, cfg, progress=progress)
 
     # خطاهای بدون نام: عامل مسبب = اپراتور و بدون نام اپراتور/بازرس
     unnamed = qual[(qual["عامل مسبب"] == "اپراتور") &
@@ -1684,14 +1699,14 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     _u_att = float(unnamed.loc[_has_rule, "تعداد خطا"].sum()) if len(unnamed) else 0.0
     _u_free = float(unnamed.loc[~_has_rule, "تعداد خطا"].sum()) if len(unnamed) else 0.0
     progress(f"خطاهای بدون نام: {_u_att:.0f} واحد به زیرعملیات منتسب شد | "
-             f"{_u_free:.0f} واحد بدون قاعده ماند")
+             f"{_u_free:.0f} واحد بدون قاعده ماند", 90)
 
     months = sorted(report["summary"]["ماه"].dropna().unique())
-    progress(f"ماه‌ها: {months}")
-    progress(f"تعداد ردیف تولید: {len(prod):,}")
+    progress(f"ماه‌ها: {months}", 93)
+    progress(f"تعداد ردیف تولید: {len(prod):,}", 95)
     progress(f"تعداد خطاهای منتسب به اپراتور: {len(defects):,} "
-             f"(جمع {defects['تعداد خطا'].sum():.0f})")
-    progress(f"خطاهای اپراتوری بدون نام (نه اپراتور دارد نه بازرس): {len(unnamed):,} ردیف")
+             f"(جمع {defects['تعداد خطا'].sum():.0f})", 97)
+    progress(f"خطاهای اپراتوری بدون نام (نه اپراتور دارد نه بازرس): {len(unnamed):,} ردیف", 99)
 
     return {"report": report, "defects": defects, "unnamed": unnamed, "prod": prod,
             "cfg": cfg, "months": months, "dup_rows": dup_rows}
