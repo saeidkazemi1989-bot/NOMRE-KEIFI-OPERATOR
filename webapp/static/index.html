@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>داشبورد نمره کیفی اپراتورها</title>
+<link rel="stylesheet" href="/static/vendor/vazirmatn.css">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
+</head>
+<body>
+<div class="app">
+  <!-- ═══════════ سایدبار ═══════════ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">📊</div>
+      <div>
+        <div class="brand-title">نمره کیفی</div>
+        <div class="brand-sub">داشبورد اپراتورها</div>
+      </div>
+    </div>
+
+    <nav id="nav">
+      <a data-page="dashboard" class="active"><span class="ico">📊</span> داشبورد</a>
+      <a data-page="operators"><span class="ico">👥</span> اپراتورها</a>
+      <a data-page="defects"><span class="ico">🐞</span> ریز خطاها</a>
+      <a data-page="ppm"><span class="ico">📈</span> میانگین PPM</a>
+      <a data-page="reports"><span class="ico">📋</span> گزارش‌ها</a>
+      <a data-page="export"><span class="ico">📥</span> خروجی اکسل</a>
+    </nav>
+
+    <div class="side-box">
+      <div class="side-title">⚙️ اجرای محاسبه</div>
+      <label for="folder">پوشه داده‌ها (فایل‌های اکسل)</label>
+      <input id="folder" class="input" placeholder="مثلاً C:\...\NOMRE-KEIFI-OPERATOR">
+      <div id="files-info" class="files-info"></div>
+      <label for="month">فقط یک ماه (مثل 1405/03 — خالی = همه)</label>
+      <input id="month" class="input" placeholder="1405/03">
+      <button id="btn-run" class="btn btn-primary btn-block">▶ اجرای محاسبه</button>
+      <div id="run-box" class="run-box hidden">
+        <div class="pbar"><div id="run-pbar" class="pbar-fill"></div></div>
+        <div id="run-msg" class="run-msg"></div>
+        <details id="run-log-wrap"><summary>جزئیات مراحل</summary>
+          <div id="run-log" class="run-log"></div>
+        </details>
+      </div>
+    </div>
+
+    <div class="side-footer">
+      <button id="btn-update" class="btn btn-ghost btn-block">🔄 بروزرسانی کد از گیت‌هاب</button>
+      <div class="side-note">داده‌ها، config و خروجی‌ها دست نمی‌خورند</div>
+      <div class="version">نسخه <span id="app-version">۳٫۰</span></div>
+    </div>
+  </aside>
+
+  <!-- ═══════════ محتوا ═══════════ -->
+  <main class="main">
+    <header class="topbar">
+      <h1 id="page-title">داشبورد</h1>
+      <div id="status-pill" class="pill pill-idle">بدون نتیجه</div>
+    </header>
+    <div id="content" class="content"></div>
+    <footer class="footer">موتور محاسبه: quality_score — تولید همسنگ = تولید سالم × ضریب | PPM = خطا ÷ تولید همسنگ × ۱٫۰۰۰٫۰۰۰</footer>
+  </main>
+</div>
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+<script src="/static/vendor/chart.umd.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
