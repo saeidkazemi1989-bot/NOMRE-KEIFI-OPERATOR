@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -530,6 +531,27 @@ def load_name_aliases() -> dict:
         bad, good = C.norm(r.get("نام ثبت‌شده")), C.norm(r.get("نام درست"))
         if bad and good:
             out[bad] = good
+    return out
+
+
+def load_corrections() -> dict:
+    """اصلاحات دستی ثبت‌شده از اپ وب: config/corrections.json.
+
+    سه نگاشت: «زیرعملیات» (ادغام نام‌های یکسان)، «کد پرسنلی» (ادغام دو کد یک
+    نفر) و «نام» (نام‌های غلط ثبت‌شده). ماندگار است و در هر اجرا اعمال می‌شود.
+    """
+    path = ROOT / "config" / "corrections.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:                                   # noqa: BLE001
+        return {}
+    out = {}
+    for key in ("زیرعملیات", "کد پرسنلی", "نام"):
+        m = data.get(key) or {}
+        out[key] = {str(k).strip(): str(v).strip() for k, v in m.items()
+                    if str(k).strip() and str(v).strip() and str(k) != str(v)}
     return out
 
 
@@ -1645,6 +1667,18 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
     # اصلاح نام‌های اشتباه ثبت‌شده (مثل «سمیه رحیمی کرد خوردی» → «سمیه رحیمی»)
     qual = apply_name_aliases(qual, load_name_aliases())
+    # اصلاحات دستیِ اپ (config/corrections.json) — کد پرسنلی و نام پرسنل
+    corr = load_corrections()
+    if corr:
+        if corr["کد پرسنلی"]:
+            perf["کد پرسنلی"] = perf["کد پرسنلی"].map(
+                lambda v: corr["کد پرسنلی"].get(str(v).strip(), v))
+        if corr["نام"]:
+            perf["نام پرسنل"] = perf["نام پرسنل"].map(
+                lambda v: corr["نام"].get(str(v).strip(), v))
+            qual = apply_name_aliases(qual, corr["نام"])
+        n_corr = sum(len(v) for v in corr.values())
+        progress(f"اعمال اصلاحات دستی اپ (corrections.json): {n_corr} قاعده", 8)
     groups, dup_groups = C.load_product_groups(C.data_path(ROOT, "group"))
     ppm_groups, ppm_bands = C.parse_ppm_table(C.data_path(ROOT, "ppm"))
     insp = C.load_inspectors(C.data_path(ROOT, "insp"))
@@ -1660,6 +1694,9 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     zir_maps = C.zir_resolution_maps(zir_map_df)
     prod = prepare_production(perf, groups, cfg, coef_raw,
                               zir_maps=zir_maps, family=fam_by_code)
+    if corr and corr["زیرعملیات"]:
+        prod["زیر عملیات یونیک شده"] = prod["زیر عملیات یونیک شده"].replace(
+            corr["زیرعملیات"])
     parts_smd = C.load_parts(C.data_path(ROOT, "part"))
     if parts_smd:
         progress(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه", 14)
@@ -1684,6 +1721,8 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"],
                                dropna=False)["تولید همسنگ"].sum())
     defects = attribute_defects(defects, prod_index.to_dict(), load_aliases(cfg))
+    if corr and corr["زیرعملیات"]:
+        defects["زیر عملیات"] = defects["زیر عملیات"].replace(corr["زیرعملیات"])
 
     progress("محاسبه گزارش و امتیازها ...", 40)
     report = build_report(prod, defects, lookup, cfg, progress=progress)
@@ -1694,6 +1733,9 @@ def compute(month_filter: str | None = None, root: "Path | None" = None,
     if month_filter:
         unnamed = unnamed[unnamed["ماه"] == month_filter]
     unnamed = attribute_unnamed(unnamed, groups, cfg, fam_by_code, parts_smd, zir_maps)
+    if corr and corr["زیرعملیات"]:
+        unnamed["زیر عملیات یونیک شده"] = unnamed["زیر عملیات یونیک شده"].replace(
+            corr["زیرعملیات"])
     _has_rule = (unnamed["زیر عملیات یونیک شده"].notna()
                  & (unnamed["زیر عملیات یونیک شده"].astype(str).str.strip() != ""))
     _u_att = float(unnamed.loc[_has_rule, "تعداد خطا"].sum()) if len(unnamed) else 0.0

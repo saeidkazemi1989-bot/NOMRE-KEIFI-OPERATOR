@@ -59,6 +59,7 @@ const baseOpts = extra => Object.assign({
 }, extra || {});
 
 /* ─────────── وضعیت ─────────── */
+let USER = null;                    // {username, role, is_admin}
 let STATUS = {phase: 'idle', meta: null};
 let OP = {search: '', zir: '', month: '', sort: 'نمره نهایی (از ۱۰۰)', dir: 'desc', page: 1, size: 25};
 let DEF = {role: '', month: '', zir: '', agent: '', line: '', q: '', page: 1, size: 50};
@@ -71,7 +72,8 @@ let POLL = null;
 
 /* ─────────── ناوبری ─────────── */
 const TITLES = {dashboard: 'داشبورد', operators: 'اپراتورها', defects: 'ریز خطاها',
-                ppm: 'میانگین PPM زیرعملیات', reports: 'گزارش‌ها', export: 'خروجی اکسل'};
+                ppm: 'میانگین PPM زیرعملیات', reports: 'گزارش‌ها', export: 'خروجی اکسل',
+                fix: 'اصلاح داده', users: 'کاربران و دسترسی'};
 const PAGES = {};
 function nav(page) {
   PAGE = page;
@@ -136,10 +138,11 @@ function bindPager(container, fn) {
 
 /* ─────────── صفحهٔ بدون نتیجه ─────────── */
 function emptyHero() {
+  const msg = USER && USER.is_admin
+    ? 'پوشهٔ داده‌ها و ماه را در نوار کناری چک کنید و «▶ اجرای محاسبه» را بزنید.'
+    : 'مدیر هنوز محاسبه را اجرا نکرده است؛ بعد از اجرا، نتیجه برای همه قابل مشاهده می‌شود.';
   return `<div class="hero"><div class="big">📊</div>
-    <h2>هنوز محاسبه‌ای انجام نشده</h2>
-    <p>پوشهٔ داده‌ها و ماه را در نوار کناری چک کنید و «▶ اجرای محاسبه» را بزنید.<br>
-    محاسبه ۱ تا ۳ دقیقه طول می‌کشد و پیشرفت آن لحظه‌ای نمایش داده می‌شود.</p></div>`;
+    <h2>هنوز محاسبه‌ای انجام نشده</h2><p>${msg}</p></div>`;
 }
 async function guard() {
   if (STATUS.phase !== 'ready') { $('#content').innerHTML = emptyHero(); return false; }
@@ -154,15 +157,15 @@ PAGES.dashboard = async function () {
   try { D = await api('/api/dashboard'); } catch (e) {
     $('#content').innerHTML = `<div class="alert alert-bad">خطا: ${esc(e.message)}</div>`; return;
   }
-  const k = D.kpis;
+  const k = D.kpis, un = D.show_unnamed;
   const kpi = (l, v, cls) => `<div class="kpi ${cls || ''}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   $('#content').innerHTML = `
     <div class="grid-kpi">
       ${kpi('👩‍🏭 اپراتورها', faInt(k.n_ops))}
       ${kpi('🗓 ماه‌ها', FA.format(k.months.length))}
       ${kpi('⚖️ تولید همسنگ', faInt(k.ham))}
-      ${kpi('🐞 خطاهای نام‌دار', faInt(k.n_named), 'alt')}
-      ${kpi('👤 بدون اسم', faInt(k.n_unnamed), 'bad')}
+      ${kpi('🐞 خطاهای منتسب', faInt(k.n_named), 'alt')}
+      ${un ? kpi('👤 بدون اسم', faInt(k.n_unnamed), 'bad') : ''}
       ${kpi('🔍 خطاهای بازرس‌ها', faInt(k.n_insp), 'warn')}
       ${kpi('⭐ میانگین نمره', k.score_avg === null ? '—' : fa(k.score_avg), 'ok')}
     </div>
@@ -170,8 +173,8 @@ PAGES.dashboard = async function () {
       <h3>📈 PPM میانگین هر زیرعملیات — کل دوره
         <span class="sub">(برای دیدن ریز خطاها روی میله‌ها کلیک کنید)</span></h3>
       <div class="chart-wrap tall"><canvas id="ch-ppm"></canvas></div>
-      <div class="hint"><span class="legend-dot" style="background:#008891"></span>نام‌دار (مبنای امتیاز)
-        &nbsp;|&nbsp; <span class="legend-dot" style="background:#f0b429"></span>با احتساب خطاهای بدون اسم</div>
+      ${un ? `<div class="hint"><span class="legend-dot" style="background:#008891"></span>نام‌دار (مبنای امتیاز)
+        &nbsp;|&nbsp; <span class="legend-dot" style="background:#f0b429"></span>با احتساب خطاهای بدون اسم</div>` : ''}
     </div>
     <div class="grid-2">
       <div class="card"><h3>📉 روند ماهانه PPM <select id="trend-zir" class="btn-light btn sm" style="float:left"></select></h3>
@@ -180,9 +183,9 @@ PAGES.dashboard = async function () {
         <div class="chart-wrap short"><canvas id="ch-line"></canvas></div></div>
     </div>
     <div class="grid-2" style="margin-top:18px">
-      <div class="card"><h3>🥇 ۱۰ نفر برتر (نمره نهایی — کلیک = جزئیات)</h3>
+      <div class="card"><h3>🥇 ۱۰ نفر برتر (نمره نهایی — کلیک = جستجوی نفر)</h3>
         <div class="chart-wrap"><canvas id="ch-top"></canvas></div></div>
-      <div class="card"><h3>⚠️ ۱۰ نفر پایین (نمره نهایی — کلیک = جزئیات)</h3>
+      <div class="card"><h3>⚠️ ۱۰ نفر پایین (نمره نهایی — کلیک = جستجوی نفر)</h3>
         <div class="chart-wrap"><canvas id="ch-bot"></canvas></div></div>
     </div>
     <div class="grid-2" style="margin-top:18px">
@@ -192,20 +195,19 @@ PAGES.dashboard = async function () {
         <div class="chart-wrap"><canvas id="ch-dist"></canvas></div></div>
     </div>`;
 
-  /* PPM هر زیرعملیات */
+  const ds = [{label: 'نام‌دار (مبنای امتیاز)', data: D.ppm_chart.ppm,
+               backgroundColor: '#008891cc', borderRadius: 4}];
+  if (un) ds.unshift({label: 'با خطاهای بدون اسم', data: D.ppm_chart.ppm_all,
+                      backgroundColor: '#f0b429cc', borderRadius: 4});
   chart('ch-ppm', {
     type: 'bar',
-    data: {labels: D.ppm_chart.zirs, datasets: [
-      {label: 'با خطاهای بدون اسم', data: D.ppm_chart.ppm_all, backgroundColor: '#f0b429cc', borderRadius: 4},
-      {label: 'نام‌دار (مبنای امتیاز)', data: D.ppm_chart.ppm, backgroundColor: '#008891cc', borderRadius: 4},
-    ]},
+    data: {labels: D.ppm_chart.zirs, datasets: ds},
     options: baseOpts({indexAxis: 'y',
       scales: {x: {beginAtZero: true}, y: {position: 'right', ticks: {font: {size: 11}}}},
       onClick: (e, els) => { if (!els.length) return;
         DEF.zir = D.ppm_chart.zirs[els[0].index]; DEF.page = 1; nav('defects'); }}),
   });
 
-  /* روند ماهانه */
   const zirSel = $('#trend-zir');
   const zirs = D.monthly.map(m => m.zir);
   TREND_ZIR = zirs.includes(TREND_ZIR) ? TREND_ZIR : (zirs[0] || '');
@@ -213,7 +215,6 @@ PAGES.dashboard = async function () {
   zirSel.onchange = () => { TREND_ZIR = zirSel.value; drawTrend(D); };
   drawTrend(D);
 
-  /* خط */
   if (D.by_line) chart('ch-line', {
     type: 'bar',
     data: {labels: D.by_line.labels, datasets: [
@@ -224,7 +225,6 @@ PAGES.dashboard = async function () {
         DEF.line = D.by_line.labels[els[0].index]; DEF.page = 1; nav('defects'); }}),
   });
 
-  /* برترین/پایین */
   const nameClick = names => (e, els) => { if (!els.length) return;
     const n = names[els[0].index]; OP.search = n; OP.page = 1; nav('operators'); };
   chart('ch-top', {
@@ -242,7 +242,6 @@ PAGES.dashboard = async function () {
       plugins: {legend: {display: false}}, onClick: nameClick(D.bot10.names)}),
   });
 
-  /* عامل مسبب */
   if (D.by_agent) chart('ch-agent', {
     type: 'doughnut',
     data: {labels: D.by_agent.labels, datasets: [
@@ -252,7 +251,6 @@ PAGES.dashboard = async function () {
         DEF.agent = D.by_agent.labels[els[0].index]; DEF.page = 1; nav('defects'); }}),
   });
 
-  /* توزیع نمره */
   chart('ch-dist', {
     type: 'bar',
     data: {labels: D.dist.labels, datasets: [
@@ -265,13 +263,13 @@ PAGES.dashboard = async function () {
 };
 function drawTrend(D) {
   const m = (D.monthly || []).find(x => x.zir === TREND_ZIR);
+  const ds = [{label: 'نام‌دار', data: m ? m.ppm : [], borderColor: '#008891',
+               backgroundColor: '#00889122', tension: .35, pointRadius: 4, borderWidth: 3}];
+  if (m && m.ppm_all) ds.push({label: 'با خطاهای بدون اسم', data: m.ppm_all,
+    borderColor: '#f0b429', borderDash: [6, 4], tension: .35, pointRadius: 4, borderWidth: 2.5});
   chart('ch-trend', {
     type: 'line',
-    data: {labels: m ? m.months : [], datasets: [
-      {label: 'نام‌دار', data: m ? m.ppm : [], borderColor: '#008891', backgroundColor: '#00889122',
-       tension: .35, pointRadius: 4, borderWidth: 3},
-      {label: 'با خطاهای بدون اسم', data: m ? m.ppm_all : [], borderColor: '#f0b429',
-       borderDash: [6, 4], tension: .35, pointRadius: 4, borderWidth: 2.5}]},
+    data: {labels: m ? m.months : [], datasets: ds},
     options: baseOpts({scales: {y: {beginAtZero: true}}}),
   });
 }
@@ -362,7 +360,7 @@ async function operatorDetail(code, name) {
         </div>
       </div>
     </div>`;
-  const close = () => $('#modal-root').innerHTML = '';
+  const close = () => { $('#modal-root').innerHTML = ''; };
   $('#mclose').onclick = close;
   $('#mb').onclick = e => { if (e.target.id === 'mb') close(); };
   document.onkeydown = e => { if (e.key === 'Escape') close(); };
@@ -424,7 +422,8 @@ PAGES.ppm = async function () {
   if (!(await guard())) return;
   let D;
   try { D = await api('/api/ppm?month=' + encodeURIComponent(PPM_S.month)); }
-  catch (e) { $('#content').innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>`; return; }
+  catch (e) { $('#content').innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>`; return;
+  }
   const cols = ['ماه', 'زیر عملیات یونیک شده', 'تعداد_اپراتور', 'تولید_سالم', 'تولید_همسنگ',
                 'تعداد_خطا', 'PPM میانگین', 'تعداد خطا (بدون اسم)', 'PPM میانگین (با خطاهای بدون اسم)'];
   $('#content').innerHTML = `<div class="card">
@@ -540,7 +539,18 @@ PAGES.reports = async function () {
 /* ═══════════════ صفحه: خروجی ═══════════════ */
 PAGES.export = async function () {
   if (!(await guard())) return;
-  $('#content').innerHTML = `
+  const csvCard = `
+    <div class="card">
+      <h3>⬇️ دانلودهای سریع CSV</h3>
+      <button class="btn btn-light" id="ex-def">🐞 ریز خطاها (با فیلترهای فعلی)</button>
+      <button class="btn btn-light" id="ex-ppm">📈 میانگین PPM زیرعملیات</button>
+    </div>`;
+  if (!USER.is_admin) {
+    $('#content').innerHTML = csvCard +
+      `<div class="alert alert-info">ساخت فایل اکسل جامع فقط برای مدیر فعال است؛
+        شما می‌توانید جدول‌ها را به‌صورت CSV دانلود کنید.</div>`;
+  } else {
+    $('#content').innerHTML = `
     <div class="card">
       <h3>🧾 ساخت فایل اکسل جامع (۱۷ برگه)</h3>
       <p class="muted" style="margin-bottom:12px">همان خروجی استاندارد «نمره کیفی.xlsx» — همهٔ برگه‌ها:
@@ -548,37 +558,220 @@ PAGES.export = async function () {
         ساخت فایل حدود ۱ تا ۲ دقیقه طول می‌کشد؛ تا تمام شدن، فایل قبلی را در اکسل باز نکنید.</p>
       <button class="btn btn-primary" id="ex-go">🛠 ساخت فایل اکسل</button>
       <div id="ex-box" style="margin-top:14px"></div>
-    </div>
-    <div class="card">
-      <h3>⬇️ دانلودهای سریع CSV</h3>
-      <button class="btn btn-light" id="ex-def">🐞 ریز خطاها (با فیلترهای فعلی)</button>
-      <button class="btn btn-light" id="ex-ppm">📈 میانگین PPM زیرعملیات</button>
-    </div>`;
+    </div>` + csvCard;
+    $('#ex-go').onclick = async () => {
+      $('#ex-go').disabled = true;
+      try { await api('/api/export', {method: 'POST'}); } catch (e) { toast(e.message, 'bad'); return; }
+      const box = $('#ex-box');
+      const t = setInterval(async () => {
+        let S;
+        try { S = await api('/api/export/status'); } catch (e) { return; }
+        if (S.status === 'running')
+          box.innerHTML = `<div class="pbar" style="background:#e6ecf2"><div class="pbar-fill" style="width:${S.pct}%"></div></div>
+            <div class="run-msg" style="color:#16324a">${esc(S.msg)} — ٪${FA.format(S.pct)}</div>`;
+        else {
+          clearInterval(t); $('#ex-go').disabled = false;
+          if (S.status === 'ready')
+            box.innerHTML = `<div class="alert alert-ok">فایل ساخته شد ✓ (${ago(S.finished_at)})</div>
+              <a class="btn btn-ok" href="/api/export/download">⬇️ دانلود نمره کیفی.xlsx</a>`;
+          else box.innerHTML = `<div class="alert alert-bad">خطا: ${esc(S.error)}</div>`;
+        }
+      }, 700);
+    };
+  }
   $('#ex-def').onclick = () => {
     const qs = new URLSearchParams({role: DEF.role, month: DEF.month, zir: DEF.zir,
       agent: DEF.agent, line: DEF.line, q: DEF.q, csv: 1});
     location.href = '/api/defects?' + qs;
   };
   $('#ex-ppm').onclick = () => location.href = '/api/ppm?csv=1';
-  $('#ex-go').onclick = async () => {
-    $('#ex-go').disabled = true;
-    try { await api('/api/export', {method: 'POST'}); } catch (e) { toast(e.message, 'bad'); return; }
-    const box = $('#ex-box');
-    const t = setInterval(async () => {
-      let S;
-      try { S = await api('/api/export/status'); } catch (e) { return; }
-      if (S.status === 'running')
-        box.innerHTML = `<div class="pbar" style="background:#e6ecf2"><div class="pbar-fill" style="width:${S.pct}%"></div></div>
-          <div class="run-msg" style="color:#16324a">${esc(S.msg)} — ٪${FA.format(S.pct)}</div>`;
-      else {
-        clearInterval(t); $('#ex-go').disabled = false;
-        if (S.status === 'ready')
-          box.innerHTML = `<div class="alert alert-ok">فایل ساخته شد ✓ (${ago(S.finished_at)})</div>
-            <a class="btn btn-ok" href="/api/export/download">⬇️ دانلود نمره کیفی.xlsx</a>`;
-        else box.innerHTML = `<div class="alert alert-bad">خطا: ${esc(S.error)}</div>`;
-      }
-    }, 700);
+};
+
+/* ═══════════════ صفحه: اصلاح داده (فقط مدیر) ═══════════════ */
+PAGES.fix = async function () {
+  let D;
+  try { D = await api('/api/corrections'); } catch (e) {
+    $('#content').innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>`; return;
+  }
+  const CM = {zir: {...(D.corrections['زیرعملیات'] || {})},
+              code: {...(D.corrections['کد پرسنلی'] || {})},
+              name: {...(D.corrections['نام'] || {})}};
+  const zirs = D.zirs;
+  const opt = (list, cur) => `<option value="">— انتخاب —</option>` +
+    list.map(z => `<option ${z === cur ? 'selected' : ''}>${esc(z)}</option>`).join('');
+
+  const dupHtml = D.issues.dup_codes.length ? D.issues.dup_codes.map((d, i) => `
+    <div class="dup-row">
+      <b>${esc(d.name)}</b>
+      ${d.codes.map(c => `<span class="badge gray">${esc(c)}</span>`).join('')}
+      <button class="btn btn-light sm fix-code" data-name="${esc(d.name)}"
+        data-codes="${esc(d.codes.join('|'))}">🔧 ادغام کدها</button>
+    </div>`).join('') : '<div class="muted">موردی پیدا نشد ✓</div>';
+
+  const simHtml = D.issues.similar_zirs.length ? D.issues.similar_zirs.map(g => `
+    <div class="dup-row">${g.map(z => `<span class="badge info">${esc(z)}</span>`).join('')}
+      <button class="btn btn-light sm fix-zir" data-a="${esc(g[0])}" data-b="${esc(g[1])}">🔧 ادغام</button>
+    </div>`).join('') : '<div class="muted">زیرعملیات مشابهی پیدا نشد ✓</div>';
+
+  $('#content').innerHTML = `
+    <div class="alert alert-info">اصلاحات اینجا ذخیره می‌شوند و <b>در هر محاسبهٔ بعدی خودکار اعمال می‌شوند</b>
+      (فایل config/corrections.json — بروزرسانی کد آن را پاک نمی‌کند). بعد از ذخیره، محاسبه را دوباره اجرا کنید.</div>
+    <div class="card">
+      <h3>⚠️ مشکلات پیدا شده</h3>
+      <div class="muted" style="margin-bottom:6px">اپراتورهایی که بیش از یک کد پرسنلی دارند:</div>
+      ${dupHtml}
+      <div class="muted" style="margin:12px 0 6px">زیرعملیات‌هایی که احتمالاً یکی هستند:</div>
+      ${simHtml}
+    </div>
+    <div class="card">
+      <h3>🔀 ادغام زیرعملیات‌ها</h3>
+      <div class="toolbar">
+        <div class="field"><label>نام غلط / اضافی</label><select id="fz-a">${opt(zirs)}</select></div>
+        <div class="field"><label>ادغام شود در</label><select id="fz-b">${opt(zirs)}</select></div>
+        <button class="btn btn-light" id="fz-add">➕ افزودن</button>
+      </div>
+      <div id="fz-list"></div>
+    </div>
+    <div class="card">
+      <h3>🆔 ادغام کد پرسنلی یک نفر</h3>
+      <div class="toolbar">
+        <div class="field"><label>کد غلط</label><input id="fc-a" placeholder="مثلاً 12345"></div>
+        <div class="field"><label>کد درست</label><input id="fc-b" placeholder="مثلاً 67890"></div>
+        <button class="btn btn-light" id="fc-add">➕ افزودن</button>
+      </div>
+      <div id="fc-list"></div>
+    </div>
+    <div class="card">
+      <h3>📛 نام‌های غلط ثبت‌شده</h3>
+      <div class="toolbar">
+        <div class="field"><label>نام غلط</label><input id="fn-a" placeholder="مثلاً سمیه رحیمی کرد خوردی"></div>
+        <div class="field"><label>نام درست</label><input id="fn-b" placeholder="مثلاً سمیه رحیمی"></div>
+        <button class="btn btn-light" id="fn-add">➕ افزودن</button>
+      </div>
+      <div id="fn-list"></div>
+    </div>
+    <div class="card">
+      <button class="btn btn-primary" id="fx-save">💾 ذخیرهٔ اصلاحات</button>
+      <span id="fx-msg" class="muted" style="margin-right:10px"></span>
+      <div id="fx-rerun"></div>
+    </div>`;
+
+  const chipList = (map, el, fmt) => {
+    const keys = Object.keys(map);
+    el.innerHTML = keys.length ? keys.map(k =>
+      `<span class="chip">${fmt ? fmt(k, map[k]) : esc(k) + ' ← ' + esc(map[k])}
+       <a class="chip-x" data-k="${esc(k)}">✕</a></span>`).join('')
+      : '<span class="muted">فعلاً چیزی ثبت نشده</span>';
+    el.querySelectorAll('.chip-x').forEach(x => x.onclick = () => {
+      delete map[x.dataset.k]; chipList(map, el, fmt);
+    });
   };
+  const drawLists = () => {
+    chipList(CM.zir, $('#fz-list'));
+    chipList(CM.code, $('#fc-list'));
+    chipList(CM.name, $('#fn-list'));
+  };
+  drawLists();
+
+  $('#fz-add').onclick = () => {
+    const a = $('#fz-a').value, b = $('#fz-b').value;
+    if (!a || !b || a === b) { toast('هر دو نام را انتخاب کنید', 'bad'); return; }
+    CM.zir[a] = b; drawLists();
+  };
+  $('#fc-add').onclick = () => {
+    const a = $('#fc-a').value.trim(), b = $('#fc-b').value.trim();
+    if (!a || !b || a === b) { toast('هر دو کد را وارد کنید', 'bad'); return; }
+    CM.code[a] = b; $('#fc-a').value = ''; $('#fc-b').value = ''; drawLists();
+  };
+  $('#fn-add').onclick = () => {
+    const a = $('#fn-a').value.trim(), b = $('#fn-b').value.trim();
+    if (!a || !b || a === b) { toast('هر دو نام را وارد کنید', 'bad'); return; }
+    CM.name[a] = b; $('#fn-a').value = ''; $('#fn-b').value = ''; drawLists();
+  };
+
+  $$('.fix-code').forEach(b => b.onclick = () => {
+    const codes = b.dataset.codes.split('|');
+    $('#fc-a').value = codes[0];
+    $('#fc-b').value = codes[1];
+    $('#fc-add').click();
+    toast(`برای «${b.dataset.name}»: کد ${codes[0]} در ${codes[1]} ادغام می‌شود — ذخیره را بزنید`);
+  });
+  $$('.fix-zir').forEach(b => b.onclick = () => {
+    $('#fz-a').value = b.dataset.a;
+    $('#fz-b').value = b.dataset.b;
+    $('#fz-add').click();
+    toast(`«${b.dataset.a}» در «${b.dataset.b}» ادغام می‌شود — ذخیره را بزنید`);
+  });
+
+  $('#fx-save').onclick = async () => {
+    try {
+      const r = await api('/api/corrections', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({zir: CM.zir, code: CM.code, name: CM.name})});
+      $('#fx-msg').textContent = r.msg;
+      toast(r.msg, 'ok');
+      $('#fx-rerun').innerHTML = `
+        <div class="alert alert-warn" style="margin-top:12px">برای اعمال روی اعداد، محاسبه را دوباره اجرا کنید.
+          <button class="btn btn-primary sm" id="fx-run" style="margin-right:10px">▶ اجرای مجدد محاسبه</button></div>`;
+      $('#fx-run').onclick = async () => {
+        const m = STATUS.meta || {};
+        try { await api('/api/run', {method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({folder: m.folder || '', month: m.month || ''})}); }
+        catch (e) { toast(e.message, 'bad'); return; }
+        toast('محاسبه شروع شد؛ پیشرفت در نوار کناری', 'ok');
+        nav('dashboard'); pollRun();
+      };
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+};
+
+/* ═══════════════ صفحه: کاربران (فقط مدیر) ═══════════════ */
+PAGES.users = async function () {
+  let D;
+  try { D = await api('/api/users'); } catch (e) {
+    $('#content').innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>`; return;
+  }
+  $('#content').innerHTML = `
+    <div class="alert alert-info">«بیننده» فقط داشبورد و جدول‌ها را می‌بیند (بدون داده‌های بدون اسم و بدون
+      اجازهٔ اجرای محاسبه/ساخت اکسل). «مدیر» همه‌چیز + اصلاح داده + کاربران.</div>
+    <div class="card">
+      <h3>👤 کاربران (${FA.format(D.users.length)})</h3>
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>نام کاربری</th><th>نقش</th><th></th></tr></thead>
+        <tbody>${D.users.map(u => `<tr>
+          <td><b>${esc(u.username)}</b>${u.username === USER.username ? ' <span class="badge ok">شما</span>' : ''}</td>
+          <td>${u.role === 'admin' ? '<span class="badge info">مدیر</span>' : '<span class="badge gray">بیننده</span>'}</td>
+          <td>${u.username !== USER.username ? `<button class="btn btn-light sm u-del" data-u="${esc(u.username)}">🗑 حذف</button>` : ''}</td>
+        </tr>`).join('')}</tbody></table></div>
+    </div>
+    <div class="card">
+      <h3>➕ کاربر جدید</h3>
+      <div class="toolbar">
+        <div class="field"><label>نام کاربری</label><input id="nu-name"></div>
+        <div class="field"><label>رمز (حداقل ۴ نویسه)</label><input id="nu-pass" type="password"></div>
+        <div class="field"><label>نقش</label><select id="nu-role">
+          <option value="viewer">بیننده (فقط مشاهده)</option>
+          <option value="admin">مدیر</option></select></div>
+        <button class="btn btn-primary" id="nu-add">➕ افزودن</button>
+      </div>
+      <p class="muted">رمز و نام کاربری را به همکار بدهید؛ هر کاربر می‌تواند از «🔑 تغییر رمز» رمزش را عوض کند.</p>
+    </div>`;
+  $('#nu-add').onclick = async () => {
+    try {
+      await api('/api/users', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username: $('#nu-name').value,
+                              password: $('#nu-pass').value,
+                              role: $('#nu-role').value})});
+      toast('کاربر اضافه شد ✓', 'ok'); PAGES.users();
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  $$('.u-del').forEach(b => b.onclick = async () => {
+    if (!confirm(`کاربر «${b.dataset.u}» حذف شود؟`)) return;
+    try { await api('/api/users/' + encodeURIComponent(b.dataset.u), {method: 'DELETE'}); }
+    catch (e) { toast(e.message, 'bad'); return; }
+    toast('حذف شد', 'ok'); PAGES.users();
+  });
 };
 
 /* ═══════════════ اجرای محاسبه (سایدبار) ═══════════════ */
@@ -683,25 +876,155 @@ $('#btn-update').onclick = async () => {
   }, 800);
 };
 
+/* ─────────── ورود / خروج / تغییر رمز ─────────── */
+function renderLogin() {
+  $('#app-root').style.display = 'none';
+  $('#login-root').innerHTML = `
+    <div class="login-wrap">
+      <form class="login-card" id="login-form">
+        <div class="brand-logo" style="font-size:2.6rem;text-align:center">📊</div>
+        <h2>داشبورد نمره کیفی</h2>
+        <p class="muted" style="text-align:center;margin-bottom:14px">برای ورود، نام کاربری و رمز خود را وارد کنید</p>
+        <label>نام کاربری</label>
+        <input id="lg-user" autocomplete="username" autofocus>
+        <label>رمز عبور</label>
+        <input id="lg-pass" type="password" autocomplete="current-password">
+        <div id="lg-err" class="lg-err"></div>
+        <button class="btn btn-primary btn-block" type="submit">ورود</button>
+      </form>
+    </div>`;
+  $('#login-form').onsubmit = async e => {
+    e.preventDefault();
+    $('#lg-err').textContent = '';
+    try {
+      const r = await api('/api/auth/login', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username: $('#lg-user').value,
+                              password: $('#lg-pass').value})});
+      USER = {username: r.username, role: r.role, is_admin: r.role === 'admin'};
+      if (r.must_change) { renderChangePw(true); return; }
+      afterLogin();
+    } catch (err) { $('#lg-err').textContent = err.message; }
+  };
+  setTimeout(() => $('#lg-user') && $('#lg-user').focus(), 50);
+}
+
+function renderChangePw(forced) {
+  $('#login-root').innerHTML = `
+    <div class="login-wrap">
+      <form class="login-card" id="chpw-form">
+        <h2>🔑 تغییر رمز عبور</h2>
+        ${forced ? '<div class="alert alert-warn">در اولین ورود باید رمز را عوض کنید.</div>' : ''}
+        <label>رمز فعلی</label>
+        <input id="cp-old" type="password" autocomplete="current-password">
+        <label>رمز جدید (حداقل ۴ نویسه)</label>
+        <input id="cp-new" type="password" autocomplete="new-password">
+        <label>تکرار رمز جدید</label>
+        <input id="cp-new2" type="password" autocomplete="new-password">
+        <div id="cp-err" class="lg-err"></div>
+        <button class="btn btn-primary btn-block" type="submit">ذخیرهٔ رمز جدید</button>
+      </form>
+    </div>`;
+  $('#chpw-form').onsubmit = async e => {
+    e.preventDefault();
+    const err = $('#cp-err');
+    err.textContent = '';
+    if ($('#cp-new').value !== $('#cp-new2').value) {
+      err.textContent = 'تکرار رمز جدید یکسان نیست'; return; }
+    try {
+      await api('/api/auth/change-password', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({old_password: $('#cp-old').value,
+                              new_password: $('#cp-new').value})});
+      toast('رمز عوض شد ✓', 'ok');
+      if (forced) afterLogin();
+      else $('#modal-root').innerHTML = '';
+    } catch (e2) { err.textContent = e2.message; }
+  };
+}
+
+function afterLogin() {
+  $('#login-root').innerHTML = '';
+  $('#app-root').style.display = 'flex';
+  boot();
+}
+
+$('#btn-logout').onclick = async () => {
+  try { await api('/api/auth/logout', {method: 'POST'}); } catch (e) {}
+  location.reload();
+};
+$('#btn-chpw').onclick = () => {
+  $('#modal-root').innerHTML = `
+    <div class="modal-back" id="mb"><div class="modal" style="width:min(430px,94vw)">
+      <div class="modal-head"><h2>🔑 تغییر رمز</h2><button class="modal-close" id="mclose">✕</button></div>
+      <div class="modal-body" id="chpw-slot"></div></div></div>`;
+  $('#mclose').onclick = () => { $('#modal-root').innerHTML = ''; };
+  $('#mb').onclick = e => { if (e.target.id === 'mb') $('#modal-root').innerHTML = ''; };
+  const slot = $('#chpw-slot');
+  slot.innerHTML = `
+    <form id="chpw-form2">
+      <label>رمز فعلی</label><input id="cp-old" type="password">
+      <label>رمز جدید</label><input id="cp-new" type="password">
+      <label>تکرار رمز جدید</label><input id="cp-new2" type="password">
+      <div id="cp-err" class="lg-err"></div>
+      <button class="btn btn-primary btn-block" type="submit">ذخیره</button>
+    </form>`;
+  $('#chpw-form2').onsubmit = async e => {
+    e.preventDefault();
+    const err = $('#cp-err');
+    err.textContent = '';
+    if ($('#cp-new').value !== $('#cp-new2').value) {
+      err.textContent = 'تکرار رمز جدید یکسان نیست'; return; }
+    try {
+      await api('/api/auth/change-password', {method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({old_password: $('#cp-old').value,
+                              new_password: $('#cp-new').value})});
+      toast('رمز عوض شد ✓', 'ok');
+      $('#modal-root').innerHTML = '';
+    } catch (e2) { err.textContent = e2.message; }
+  };
+};
+
 /* ─────────── شروع ─────────── */
-(async function init() {
+function boot() {
   $$('#nav a').forEach(a => a.onclick = () => nav(a.dataset.page));
-  try {
-    STATUS = await api('/api/run/status');
-    if (STATUS.phase === 'running') pollRun();
-    if (STATUS.meta && STATUS.meta.folder) $('#folder').value = STATUS.meta.folder;
-  } catch (e) {}
-  if (!$('#folder').value) {
-    try { const F = await api('/api/files'); $('#folder').value = F.folder; } catch (e) {}
-  }
-  setStatusPill();
-  if (STATUS.phase === 'running') $('#run-box').classList.remove('hidden');
-  else if (STATUS.phase !== 'idle') {
-    $('#run-box').classList.remove('hidden');
-    $('#run-pbar').style.width = '100%';
-    $('#run-msg').textContent = '✓ ' + (STATUS.msg || '');
-  }
-  checkFiles();
-  const h = (location.hash || '').replace('#/', '');
-  nav(PAGES[h] ? h : 'dashboard');
+  // نقش‌ها: اصلاح/کاربران/اجرا/بروزرسانی فقط برای مدیر
+  const admin = USER && USER.is_admin;
+  $('#nav-fix').style.display = admin ? '' : 'none';
+  $('#nav-users').style.display = admin ? '' : 'none';
+  $('#run-side').style.display = admin ? '' : 'none';
+  $('#btn-update').style.display = admin ? '' : 'none';
+  $('#user-line').innerHTML = `👤 <b>${esc(USER.username)}</b>
+    — ${admin ? 'مدیر' : 'بیننده'}`;
+
+  (async function initStatus() {
+    try {
+      STATUS = await api('/api/run/status');
+      if (STATUS.phase === 'running') pollRun();
+      if (STATUS.meta && STATUS.meta.folder && admin)
+        $('#folder').value = STATUS.meta.folder;
+    } catch (e) {}
+    if (admin) {
+      if (!$('#folder').value) {
+        try { const F = await api('/api/files'); $('#folder').value = F.folder; } catch (e) {}
+      }
+      if (STATUS.phase === 'running') $('#run-box').classList.remove('hidden');
+      else if (STATUS.phase !== 'idle') {
+        $('#run-box').classList.remove('hidden');
+        $('#run-pbar').style.width = '100%';
+        $('#run-msg').textContent = '✓ ' + (STATUS.msg || '');
+      }
+      checkFiles();
+    }
+    setStatusPill();
+    const h = (location.hash || '').replace('#/', '');
+    nav(PAGES[h] ? h : 'dashboard');
+  })();
+}
+
+(async function init() {
+  try { USER = await api('/api/auth/me'); }
+  catch (e) { renderLogin(); return; }
+  afterLogin();
 })();

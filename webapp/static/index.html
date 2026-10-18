@@ -9,7 +9,8 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
 </head>
 <body>
-<div class="app">
+<div id="login-root"></div>
+<div class="app" id="app-root" style="display:none">
   <!-- ═══════════ سایدبار ═══════════ -->
   <aside class="sidebar">
     <div class="brand">
@@ -27,9 +28,11 @@
       <a data-page="ppm"><span class="ico">📈</span> میانگین PPM</a>
       <a data-page="reports"><span class="ico">📋</span> گزارش‌ها</a>
       <a data-page="export"><span class="ico">📥</span> خروجی اکسل</a>
+      <a data-page="fix" id="nav-fix"><span class="ico">🔧</span> اصلاح داده</a>
+      <a data-page="users" id="nav-users"><span class="ico">👤</span> کاربران</a>
     </nav>
 
-    <div class="side-box">
+    <div class="side-box" id="run-side">
       <div class="side-title">⚙️ اجرای محاسبه</div>
       <label for="folder">پوشه داده‌ها (فایل‌های اکسل)</label>
       <input id="folder" class="input" placeholder="مثلاً C:\...\NOMRE-KEIFI-OPERATOR">
@@ -47,9 +50,12 @@
     </div>
 
     <div class="side-footer">
-      <button id="btn-update" class="btn btn-ghost btn-block">🔄 بروزرسانی کد از گیت‌هاب</button>
+      <div class="user-line" id="user-line"></div>
+      <button id="btn-chpw" class="btn btn-ghost btn-block" style="margin-top:8px">🔑 تغییر رمز</button>
+      <button id="btn-update" class="btn btn-ghost btn-block" style="margin-top:6px">🔄 بروزرسانی کد از گیت‌هاب</button>
+      <button id="btn-logout" class="btn btn-ghost btn-block" style="margin-top:6px">🚪 خروج</button>
       <div class="side-note">داده‌ها، config و خروجی‌ها دست نمی‌خورند</div>
-      <div class="version">نسخه <span id="app-version">۳٫۰</span></div>
+      <div class="version">نسخه <span id="app-version">۳٫۱</span></div>
     </div>
   </aside>
 
