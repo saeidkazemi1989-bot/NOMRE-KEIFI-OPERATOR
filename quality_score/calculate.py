@@ -1134,6 +1134,142 @@ GUIDE_ROWS = [
 ]
 
 
+def build_ppm_sheet(detail: pd.DataFrame, defects: pd.DataFrame,
+                    unnamed: "pd.DataFrame | None") -> pd.DataFrame:
+    """جدول «میانگین PPM زیرعملیات»: یک ردیف برای هر زیرعملیات در هر ماه
+    + ردیف «کل دوره» برای هر زیرعملیات — فقط از داده‌ها (بدون مبنا/امتیاز).
+    """
+    # --- میانگین PPM به تفکیک زیرعملیات (فقط از داده‌ها؛ بدون گروه/مبنا/امتیاز) ---
+    # یک ردیف برای هر زیرعملیات یونیک‌شده در هر ماه + ردیف «کل دوره» برای هر زیرعملیات
+    agg = (detail.groupby(["ماه", "زیر عملیات یونیک شده"])
+           .agg(تعداد_اپراتور=("نام پرسنل", "nunique"),
+                تولید_سالم=("تولید سالم", "sum"),
+                تولید_همسنگ=("تولید همسنگ", "sum"),
+                تعداد_خطا=("تعداد خطا", "sum"))
+           .reset_index())
+    agg["PPM میانگین"] = np.where(agg["تولید_همسنگ"] > 0,
+                                  (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
+                                  np.nan)
+
+    # --- تفکیک ایرادهای نام‌دار: عامل اپراتور در برابر نام‌دار با عامل دیگر ---
+    _op_col = "عامل مسبب"
+    if _op_col in defects.columns:
+        _c = defects.copy()
+        _c["_بخش"] = np.where(_c[_op_col].astype(str).str.strip() == "اپراتور",
+                             "op", "other")
+        _cm = (_c.groupby(["ماه", "زیر عملیات", "_بخش"])["تعداد خطا"].sum()
+               .unstack("_بخش", fill_value=0.0).reset_index()
+               .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده"}))
+        for _k in ("op", "other"):
+            if _k not in _cm.columns:
+                _cm[_k] = 0.0
+        agg = agg.merge(_cm[["ماه", "زیر عملیات یونیک شده", "op", "other"]],
+                        on=["ماه", "زیر عملیات یونیک شده"], how="left")
+        agg["op"] = agg["op"].fillna(0.0)
+        agg["other"] = agg["other"].fillna(0.0)
+        agg = agg.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
+                                  "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
+    agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
+
+    # --- خطاهای بدون نام (عامل=اپراتور، بدون اسم) به تفکیک زیرعملیات ---
+    if unnamed is not None and "زیر عملیات یونیک شده" in unnamed.columns:
+        _uu = unnamed[unnamed["زیر عملیات یونیک شده"].notna()
+                      & (unnamed["زیر عملیات یونیک شده"].astype(str).str.strip() != "")]
+        if len(_uu):
+            _um = (_uu.groupby(["ماه", "زیر عملیات یونیک شده"])["تعداد خطا"].sum()
+                   .reset_index())
+            _known = set(zip(agg["ماه"], agg["زیر عملیات یونیک شده"]))
+            _extra = _um[[(m, z) not in _known for m, z in
+                          zip(_um["ماه"], _um["زیر عملیات یونیک شده"])]]
+            agg = agg.merge(_um, on=["ماه", "زیر عملیات یونیک شده"], how="left")
+            agg["تعداد خطا"] = agg["تعداد خطا"].fillna(0.0)
+            agg = agg.rename(columns={"تعداد خطا": "تعداد خطا (بدون اسم)"})
+            if len(_extra):
+                _blank = _extra[["ماه", "زیر عملیات یونیک شده"]].copy()
+                for _c in agg.columns:
+                    if _c not in ("ماه", "زیر عملیات یونیک شده", "تعداد خطا (بدون اسم)"):
+                        _blank[_c] = np.nan
+                _blank["تعداد خطا (بدون اسم)"] = _extra["تعداد خطا"].values
+                agg = pd.concat([agg, _blank], ignore_index=True)
+        else:
+            agg["تعداد خطا (بدون اسم)"] = 0.0
+    else:
+        agg["تعداد خطا (بدون اسم)"] = 0.0
+
+    # --- کل دوره: میانگین PPM هر زیرعملیات در مجموعِ ماه‌ها ---
+    # PPM دوره = مجموع خطاهای نام‌دارِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
+    tot = (detail.groupby(["زیر عملیات یونیک شده"])
+           .agg(تعداد_ماه=("ماه", "nunique"),
+                تعداد_اپراتور=("نام پرسنل", "nunique"),
+                تولید_سالم=("تولید سالم", "sum"),
+                تولید_همسنگ=("تولید همسنگ", "sum"),
+                تعداد_خطا=("تعداد خطا", "sum")).reset_index())
+    tot["PPM میانگین"] = np.where(tot["تولید_همسنگ"] > 0,
+                                  (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
+                                  np.nan)
+    if "عامل مسبب" in defects.columns:
+        _ct = (_c.groupby(["زیر عملیات", "_بخش"])["تعداد خطا"].sum()
+               .unstack("_بخش", fill_value=0.0).reset_index()
+               .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده"}))
+        for _k in ("op", "other"):
+            if _k not in _ct.columns:
+                _ct[_k] = 0.0
+        tot = tot.merge(_ct[["زیر عملیات یونیک شده", "op", "other"]],
+                        on="زیر عملیات یونیک شده", how="left")
+        tot["op"] = tot["op"].fillna(0.0)
+        tot["other"] = tot["other"].fillna(0.0)
+        tot = tot.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
+                                  "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
+    tot = tot.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
+    if unnamed is not None and "زیر عملیات یونیک شده" in unnamed.columns:
+        _ut = (_uu.groupby(["زیر عملیات یونیک شده"])["تعداد خطا"].sum()
+               .reset_index()) if len(_uu) else None
+        if _ut is not None:
+            _known_t = set(tot["زیر عملیات یونیک شده"])
+            _extra_t = _ut[~_ut["زیر عملیات یونیک شده"].isin(_known_t)]
+            tot = tot.merge(_ut, on="زیر عملیات یونیک شده", how="left")
+            tot["تعداد خطا"] = tot["تعداد خطا"].fillna(0.0)
+            tot = tot.rename(columns={"تعداد خطا": "تعداد خطا (بدون اسم)"})
+            if len(_extra_t):
+                _blank = _extra_t[["زیر عملیات یونیک شده"]].copy()
+                for _c in tot.columns:
+                    if _c not in ("زیر عملیات یونیک شده", "تعداد خطا (بدون اسم)"):
+                        _blank[_c] = np.nan
+                _blank["تعداد خطا (بدون اسم)"] = _extra_t["تعداد خطا"].values
+                tot = pd.concat([tot, _blank], ignore_index=True)
+        else:
+            tot["تعداد خطا (بدون اسم)"] = 0.0
+    else:
+        tot["تعداد خطا (بدون اسم)"] = 0.0
+    # PPM با احتساب خطاهای بدون اسم (کل نام‌دار + بدون اسم)
+    _tot_all = (pd.to_numeric(tot.get("تعداد خطا (کل نام‌دار)"), errors="coerce").fillna(0)
+                + pd.to_numeric(tot.get("تعداد خطا (بدون اسم)"), errors="coerce").fillna(0))
+    tot["PPM میانگین (با خطاهای بدون اسم)"] = np.where(
+        tot["تولید_همسنگ"] > 0, (_tot_all / tot["تولید_همسنگ"] * 1_000_000).round(1), np.nan)
+    # (بدون مقایسه با میانگینِ اعلامی و بدون امتیازدهی — فقط اعداد واقعی داده‌ها)
+    _agg_all = (pd.to_numeric(agg.get("تعداد خطا (کل نام‌دار)"), errors="coerce").fillna(0)
+                + pd.to_numeric(agg.get("تعداد خطا (بدون اسم)"), errors="coerce").fillna(0))
+    agg["PPM میانگین (با خطاهای بدون اسم)"] = np.where(
+        agg["تولید_همسنگ"] > 0, (_agg_all / agg["تولید_همسنگ"] * 1_000_000).round(1), np.nan)
+    tot.insert(0, "ماه", "کل دوره")
+    agg["تعداد_ماه"] = np.nan
+
+    # ترتیب تمیز ستون‌ها
+    _col_order = ["ماه", "زیر عملیات یونیک شده", "تعداد_ماه", "تعداد_اپراتور",
+                  "تولید_سالم", "تولید_همسنگ", "تعداد خطا (کل نام‌دار)",
+                  "تعداد خطا (عامل اپراتور)", "تعداد خطا (نام‌دار، عامل دیگر)",
+                  "تعداد خطا (بدون اسم)", "PPM میانگین",
+                  "PPM میانگین (با خطاهای بدون اسم)"]
+    tot = tot[[c for c in _col_order if c in tot.columns]]
+    agg = agg[[c for c in _col_order if c in agg.columns]]
+    agg = pd.concat([tot, agg], ignore_index=True)
+    agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"],
+                          key=lambda c: c.map(
+                              lambda v: 0 if v == "کل دوره" else 1) if c.name == "ماه" else c)
+
+    return agg
+
+
 def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
                  prod: pd.DataFrame, cfg: dict, months: list, path: Path,
                  dup_report: "pd.DataFrame | None" = None) -> None:
@@ -1306,133 +1442,7 @@ def write_output(report: dict, defects: pd.DataFrame, unnamed: pd.DataFrame,
             lg.to_excel(writer, sheet_name="عیوب بر اساس خط", index=False)
             autosize(writer.sheets["عیوب بر اساس خط"], lg)
 
-        # --- میانگین PPM به تفکیک زیرعملیات (فقط از داده‌ها؛ بدون گروه/مبنا/امتیاز) ---
-        # یک ردیف برای هر زیرعملیات یونیک‌شده در هر ماه + ردیف «کل دوره» برای هر زیرعملیات
-        agg = (detail.groupby(["ماه", "زیر عملیات یونیک شده"])
-               .agg(تعداد_اپراتور=("نام پرسنل", "nunique"),
-                    تولید_سالم=("تولید سالم", "sum"),
-                    تولید_همسنگ=("تولید همسنگ", "sum"),
-                    تعداد_خطا=("تعداد خطا", "sum"))
-               .reset_index())
-        agg["PPM میانگین"] = np.where(agg["تولید_همسنگ"] > 0,
-                                      (agg["تعداد_خطا"] / agg["تولید_همسنگ"] * 1_000_000).round(1),
-                                      np.nan)
-
-        # --- تفکیک ایرادهای نام‌دار: عامل اپراتور در برابر نام‌دار با عامل دیگر ---
-        _op_col = "عامل مسبب"
-        if _op_col in defects.columns:
-            _c = defects.copy()
-            _c["_بخش"] = np.where(_c[_op_col].astype(str).str.strip() == "اپراتور",
-                                 "op", "other")
-            _cm = (_c.groupby(["ماه", "زیر عملیات", "_بخش"])["تعداد خطا"].sum()
-                   .unstack("_بخش", fill_value=0.0).reset_index()
-                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده"}))
-            for _k in ("op", "other"):
-                if _k not in _cm.columns:
-                    _cm[_k] = 0.0
-            agg = agg.merge(_cm[["ماه", "زیر عملیات یونیک شده", "op", "other"]],
-                            on=["ماه", "زیر عملیات یونیک شده"], how="left")
-            agg["op"] = agg["op"].fillna(0.0)
-            agg["other"] = agg["other"].fillna(0.0)
-            agg = agg.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
-                                      "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
-        agg = agg.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
-
-        # --- خطاهای بدون نام (عامل=اپراتور، بدون اسم) به تفکیک زیرعملیات ---
-        if unnamed is not None and "زیر عملیات یونیک شده" in unnamed.columns:
-            _uu = unnamed[unnamed["زیر عملیات یونیک شده"].notna()
-                          & (unnamed["زیر عملیات یونیک شده"].astype(str).str.strip() != "")]
-            if len(_uu):
-                _um = (_uu.groupby(["ماه", "زیر عملیات یونیک شده"])["تعداد خطا"].sum()
-                       .reset_index())
-                _known = set(zip(agg["ماه"], agg["زیر عملیات یونیک شده"]))
-                _extra = _um[[(m, z) not in _known for m, z in
-                              zip(_um["ماه"], _um["زیر عملیات یونیک شده"])]]
-                agg = agg.merge(_um, on=["ماه", "زیر عملیات یونیک شده"], how="left")
-                agg["تعداد خطا"] = agg["تعداد خطا"].fillna(0.0)
-                agg = agg.rename(columns={"تعداد خطا": "تعداد خطا (بدون اسم)"})
-                if len(_extra):
-                    _blank = _extra[["ماه", "زیر عملیات یونیک شده"]].copy()
-                    for _c in agg.columns:
-                        if _c not in ("ماه", "زیر عملیات یونیک شده", "تعداد خطا (بدون اسم)"):
-                            _blank[_c] = np.nan
-                    _blank["تعداد خطا (بدون اسم)"] = _extra["تعداد خطا"].values
-                    agg = pd.concat([agg, _blank], ignore_index=True)
-            else:
-                agg["تعداد خطا (بدون اسم)"] = 0.0
-        else:
-            agg["تعداد خطا (بدون اسم)"] = 0.0
-
-        # --- کل دوره: میانگین PPM هر زیرعملیات در مجموعِ ماه‌ها ---
-        # PPM دوره = مجموع خطاهای نام‌دارِ آن زیرعملیات ÷ مجموع تولید همسنگِ همان زیرعملیات
-        tot = (detail.groupby(["زیر عملیات یونیک شده"])
-               .agg(تعداد_ماه=("ماه", "nunique"),
-                    تعداد_اپراتور=("نام پرسنل", "nunique"),
-                    تولید_سالم=("تولید سالم", "sum"),
-                    تولید_همسنگ=("تولید همسنگ", "sum"),
-                    تعداد_خطا=("تعداد خطا", "sum")).reset_index())
-        tot["PPM میانگین"] = np.where(tot["تولید_همسنگ"] > 0,
-                                      (tot["تعداد_خطا"] / tot["تولید_همسنگ"] * 1_000_000).round(1),
-                                      np.nan)
-        if "عامل مسبب" in defects.columns:
-            _ct = (_c.groupby(["زیر عملیات", "_بخش"])["تعداد خطا"].sum()
-                   .unstack("_بخش", fill_value=0.0).reset_index()
-                   .rename(columns={"زیر عملیات": "زیر عملیات یونیک شده"}))
-            for _k in ("op", "other"):
-                if _k not in _ct.columns:
-                    _ct[_k] = 0.0
-            tot = tot.merge(_ct[["زیر عملیات یونیک شده", "op", "other"]],
-                            on="زیر عملیات یونیک شده", how="left")
-            tot["op"] = tot["op"].fillna(0.0)
-            tot["other"] = tot["other"].fillna(0.0)
-            tot = tot.rename(columns={"op": "تعداد خطا (عامل اپراتور)",
-                                      "other": "تعداد خطا (نام‌دار، عامل دیگر)"})
-        tot = tot.rename(columns={"تعداد_خطا": "تعداد خطا (کل نام‌دار)"})
-        if unnamed is not None and "زیر عملیات یونیک شده" in unnamed.columns:
-            _ut = (_uu.groupby(["زیر عملیات یونیک شده"])["تعداد خطا"].sum()
-                   .reset_index()) if len(_uu) else None
-            if _ut is not None:
-                _known_t = set(tot["زیر عملیات یونیک شده"])
-                _extra_t = _ut[~_ut["زیر عملیات یونیک شده"].isin(_known_t)]
-                tot = tot.merge(_ut, on="زیر عملیات یونیک شده", how="left")
-                tot["تعداد خطا"] = tot["تعداد خطا"].fillna(0.0)
-                tot = tot.rename(columns={"تعداد خطا": "تعداد خطا (بدون اسم)"})
-                if len(_extra_t):
-                    _blank = _extra_t[["زیر عملیات یونیک شده"]].copy()
-                    for _c in tot.columns:
-                        if _c not in ("زیر عملیات یونیک شده", "تعداد خطا (بدون اسم)"):
-                            _blank[_c] = np.nan
-                    _blank["تعداد خطا (بدون اسم)"] = _extra_t["تعداد خطا"].values
-                    tot = pd.concat([tot, _blank], ignore_index=True)
-            else:
-                tot["تعداد خطا (بدون اسم)"] = 0.0
-        else:
-            tot["تعداد خطا (بدون اسم)"] = 0.0
-        # PPM با احتساب خطاهای بدون اسم (کل نام‌دار + بدون اسم)
-        _tot_all = (pd.to_numeric(tot.get("تعداد خطا (کل نام‌دار)"), errors="coerce").fillna(0)
-                    + pd.to_numeric(tot.get("تعداد خطا (بدون اسم)"), errors="coerce").fillna(0))
-        tot["PPM میانگین (با خطاهای بدون اسم)"] = np.where(
-            tot["تولید_همسنگ"] > 0, (_tot_all / tot["تولید_همسنگ"] * 1_000_000).round(1), np.nan)
-        # (بدون مقایسه با میانگینِ اعلامی و بدون امتیازدهی — فقط اعداد واقعی داده‌ها)
-        _agg_all = (pd.to_numeric(agg.get("تعداد خطا (کل نام‌دار)"), errors="coerce").fillna(0)
-                    + pd.to_numeric(agg.get("تعداد خطا (بدون اسم)"), errors="coerce").fillna(0))
-        agg["PPM میانگین (با خطاهای بدون اسم)"] = np.where(
-            agg["تولید_همسنگ"] > 0, (_agg_all / agg["تولید_همسنگ"] * 1_000_000).round(1), np.nan)
-        tot.insert(0, "ماه", "کل دوره")
-        agg["تعداد_ماه"] = np.nan
-
-        # ترتیب تمیز ستون‌ها
-        _col_order = ["ماه", "زیر عملیات یونیک شده", "تعداد_ماه", "تعداد_اپراتور",
-                      "تولید_سالم", "تولید_همسنگ", "تعداد خطا (کل نام‌دار)",
-                      "تعداد خطا (عامل اپراتور)", "تعداد خطا (نام‌دار، عامل دیگر)",
-                      "تعداد خطا (بدون اسم)", "PPM میانگین",
-                      "PPM میانگین (با خطاهای بدون اسم)"]
-        tot = tot[[c for c in _col_order if c in tot.columns]]
-        agg = agg[[c for c in _col_order if c in agg.columns]]
-        agg = pd.concat([tot, agg], ignore_index=True)
-        agg = agg.sort_values(["ماه", "زیر عملیات یونیک شده"],
-                              key=lambda c: c.map(
-                                  lambda v: 0 if v == "کل دوره" else 1) if c.name == "ماه" else c)
+        agg = build_ppm_sheet(detail, defects, unnamed)
         _sheet_done("میانگین PPM زیرعملیات")
         agg.to_excel(writer, sheet_name="میانگین PPM زیرعملیات", index=False)
         autosize(writer.sheets["میانگین PPM زیرعملیات"], agg)
@@ -1595,26 +1605,35 @@ def write_fill_templates(prod: pd.DataFrame, cfg: dict, out_dir: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-def main() -> None:
-    month_filter = sys.argv[1] if len(sys.argv) > 1 else None
+def compute(month_filter: str | None = None, root: "Path | None" = None,
+            progress=print) -> dict:
+    """اجرای کامل محاسبه (بدون نوشتن فایل اکسل).
 
-    print("در حال خواندن داده‌ها ...")
+    خروجی: دیکشنری با report (summary/detail)، defects، unnamed، prod، cfg،
+    months و dup_rows — برای اپ گرافیکی و خط فرمان.
+    """
+    global ROOT, OUTPUT
+    if root is not None:
+        ROOT = Path(root)
+        OUTPUT = ROOT / "output"
+        OUTPUT.mkdir(parents=True, exist_ok=True)
+
+    progress("در حال خواندن داده‌ها ...")
     perf = C.load_performance(ROOT / C.DATA_FILES["perf"])
     qual_raw = C.load_quality(ROOT / C.DATA_FILES["quality"])
 
     # --- بررسی ردیف‌های کاملاً تکراریِ فایل کیفیت (ثبت تکراری = باگ) ---
     dup_extra = int(qual_raw["تکراری_اضافی"].sum())
     dup_rows = qual_raw[qual_raw["در_گروه_تکراری"]].copy()
-    dup_op = dup_extra and int((qual_raw.loc[qual_raw["تکراری_اضافی"], "عامل مسبب"] == "اپراتور").sum())
-    print(f"ردیف‌های تکراریِ فایل کیفیت: {len(dup_rows):,} ردیف درگیر | "
-          f"{dup_extra:,} ردیف اضافی حذف شد")
+    progress(f"ردیف‌های تکراریِ فایل کیفیت: {len(dup_rows):,} ردیف درگیر | "
+             f"{dup_extra:,} ردیف اضافی حذف شد")
     qual = qual_raw[~qual_raw["تکراری_اضافی"]].copy()
     # اصلاح نام‌های اشتباه ثبت‌شده (مثل «سمیه رحیمی کرد خوردی» → «سمیه رحیمی»)
     qual = apply_name_aliases(qual, load_name_aliases())
     groups, dup_groups = C.load_product_groups(ROOT / C.DATA_FILES["group"])
     ppm_groups, ppm_bands = C.parse_ppm_table(ROOT / C.DATA_FILES["ppm"])
     insp = C.load_inspectors(ROOT / C.DATA_FILES["insp"])
-    print(f"اسامی بازرس: {len(insp)} نفر")
+    progress(f"اسامی بازرس: {len(insp)} نفر")
     cfg = load_config()
     cfg["bands"] = ppm_bands
     cfg["groups"] = ppm_groups
@@ -1628,7 +1647,7 @@ def main() -> None:
                               zir_maps=zir_maps, family=fam_by_code)
     parts_smd = C.load_parts(ROOT / C.DATA_FILES["part"])
     if parts_smd:
-        print(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه")
+        progress(f"قطعاتِ خط SMD: {len(parts_smd):,} کد قطعه")
     defects = prepare_defects(qual, groups, cfg, insp, fam_by_code, parts_smd,
                               zir_maps=zir_maps)
     insp_defects = prepare_inspector_defects(qual, groups, cfg, insp,
@@ -1638,49 +1657,58 @@ def main() -> None:
     if n_insp_def:
         keep = [c for c in defects.columns if c in insp_defects.columns]
         defects = pd.concat([defects, insp_defects[keep]], ignore_index=True)
-        print(f"خطاهای بازرس (ثبت‌شده به نام بازرس): {n_insp_def:,} ردیف "
-              f"(جمع {n_insp_units:.0f})")
+        progress(f"خطاهای بازرس (ثبت‌شده به نام بازرس): {n_insp_def:,} ردیف "
+                 f"(جمع {n_insp_units:.0f})")
 
     if month_filter:
         prod = prod[prod["ماه"] == month_filter]
         defects = defects[defects["ماه"] == month_filter]
 
     # شاخص تولید برای انتساب خطا
-    print("انتساب خطاها به زیرعملیات‌ها ...", flush=True)
+    progress("انتساب خطاها به زیرعملیات‌ها ...")
     prod_index = (prod.groupby(["ماه", "نام پرسنل", "نام محصول", "زیر عملیات یونیک شده"],
                                dropna=False)["تولید همسنگ"].sum())
     defects = attribute_defects(defects, prod_index.to_dict(), load_aliases(cfg))
 
-    print("محاسبه گزارش و امتیازها (چند دقیقه طول می‌کشد) ...", flush=True)
+    progress("محاسبه گزارش و امتیازها (چند دقیقه طول می‌کشد) ...")
     report = build_report(prod, defects, lookup, cfg)
 
-    # خطاهایی که باید تکمیل شوند:
-    #   عامل مسبب = اپراتور  و  نه نام اپراتور دارد و نه نام بازرس
-    # (ردیف‌هایی که نام بازرس دارند قبلاً به نامِ بازرس ثبت شده‌اند و
-    #  ردیف‌های تجهیزات/روش/فرآیند/مواد اولیه اصلاً اپراتوری نیستند)
+    # خطاهای بدون نام: عامل مسبب = اپراتور و بدون نام اپراتور/بازرس
     unnamed = qual[(qual["عامل مسبب"] == "اپراتور") &
                    qual["اپراتور"].isna() & qual["بازرس"].isna()].copy()
     if month_filter:
         unnamed = unnamed[unnamed["ماه"] == month_filter]
-    # انتساب خطاهای بدون نام به زیرعملیات (برای ستون PPM با خطاهای بدون اسم)
     unnamed = attribute_unnamed(unnamed, groups, cfg, fam_by_code, parts_smd, zir_maps)
     _has_rule = (unnamed["زیر عملیات یونیک شده"].notna()
                  & (unnamed["زیر عملیات یونیک شده"].astype(str).str.strip() != ""))
     _u_att = float(unnamed.loc[_has_rule, "تعداد خطا"].sum()) if len(unnamed) else 0.0
     _u_free = float(unnamed.loc[~_has_rule, "تعداد خطا"].sum()) if len(unnamed) else 0.0
-    print(f"خطاهای بدون نام: {_u_att:.0f} واحد به زیرعملیات منتسب شد | "
-          f"{_u_free:.0f} واحد بدون قاعده ماند")
+    progress(f"خطاهای بدون نام: {_u_att:.0f} واحد به زیرعملیات منتسب شد | "
+             f"{_u_free:.0f} واحد بدون قاعده ماند")
 
     months = sorted(report["summary"]["ماه"].dropna().unique())
-    out_path = OUTPUT / ("نمره کیفی.xlsx" if not month_filter else f"نمره کیفی {month_filter.replace('/', '-')}.xlsx")
+    progress(f"ماه‌ها: {months}")
+    progress(f"تعداد ردیف تولید: {len(prod):,}")
+    progress(f"تعداد خطاهای منتسب به اپراتور: {len(defects):,} "
+             f"(جمع {defects['تعداد خطا'].sum():.0f})")
+    progress(f"خطاهای اپراتوری بدون نام (نه اپراتور دارد نه بازرس): {len(unnamed):,} ردیف")
 
-    # خلاصهٔ اعداد پیش از نوشتن فایل اکسل چاپ می‌شود تا معلوم باشد برنامه زنده است
-    print(f"ماه‌ها: {months}")
-    print(f"تعداد ردیف تولید: {len(prod):,}")
-    print(f"تعداد خطاهای منتسب به اپراتور: {len(defects):,} "
-          f"(جمع {defects['تعداد خطا'].sum():.0f})")
-    print(f"خطاهای اپراتوری بدون نام (نه اپراتور دارد نه بازرس): {len(unnamed):,} ردیف")
+    return {"report": report, "defects": defects, "unnamed": unnamed, "prod": prod,
+            "cfg": cfg, "months": months, "dup_rows": dup_rows}
 
+
+def main() -> None:
+    month_filter = sys.argv[1] if len(sys.argv) > 1 else None
+    res = compute(month_filter)
+    report = res["report"]
+    defects = res["defects"]
+    unnamed = res["unnamed"]
+    prod = res["prod"]
+    cfg = res["cfg"]
+    months = res["months"]
+    dup_rows = res["dup_rows"]
+    out_path = OUTPUT / ("نمره کیفی.xlsx" if not month_filter
+                         else f"نمره کیفی {month_filter.replace('/', '-')}.xlsx")
     write_output(report, defects, unnamed, prod, cfg, months, out_path, dup_rows)
     write_fill_templates(prod, cfg, OUTPUT)
     print(f"خروجی: {out_path}")
