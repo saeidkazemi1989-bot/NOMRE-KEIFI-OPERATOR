@@ -130,9 +130,24 @@ with st.sidebar:
 
     st.divider()
     if st.button("🔄 بروزرسانی کد از گیت‌هاب", use_container_width=True):
-        with st.spinner("در حال بروزرسانی (فقط فایل‌های کد؛ داده‌ها دست نمی‌خورند) ..."):
-            import updater
-            ok, msg, err = updater.update_code(HERE)
+        import updater
+        status = st.status("بروزرسانی کد (داده‌ها دست نمی‌خورند) ...",
+                          expanded=True)
+        box = status.empty()
+
+        def _prog(msg, pct=None):
+            m = str(msg)
+            if pct is None:
+                box.caption(m)
+            else:
+                box.progress(min(100, int(pct)) / 100.0, text=m)
+
+        try:
+            ok, msg, err = updater.update_code(HERE, progress=_prog)
+        except Exception as exc:  # noqa: BLE001
+            ok, err = False, str(exc)
+        status.update(label="بروزرسانی کامل شد ✓" if ok else "بروزرسانی ناموفق",
+                      state="complete" if ok else "error", expanded=False)
         if ok:
             st.success(f"کد بروز شد ✓ ({msg})")
             st.warning("برای اعمال تغییرات، اپ را ببندید و دوباره run_app.bat "
@@ -142,6 +157,8 @@ with st.sidebar:
             st.error(f"بروزرسانی ناموفق: {err}")
     st.caption("به‌روزرسانی فقط کد را عوض می‌کند؛ اکسل‌ها، پوشه config و "
                "خروجی‌ها دست نمی‌خورند.")
+    st.caption("مخزن گیت‌هاب خصوصی است؛ هنگام بروزرسانی مرورگر باز می‌شود و"
+               " فایل ~۱ مگابایتی را ذخیره می‌کنید — بقیهٔ کار خودکار است.")
     st.caption(f"نسخه {APP_VERSION}")
 
 # ---------------------------------------------------------------------------

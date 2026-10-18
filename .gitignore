@@ -1,2 +1,12 @@
 __pycache__/
 *.pyc
+
+# فایل‌های حجیم داده در گیت track نمی‌شوند تا zip/بروزرسانی سبک بماند.
+# فایل‌ها روی دیسک محلی باقی می‌مانند؛ فقط از مخزن گیت‌هاب کنار گذاشته می‌شوند.
+QC Report.xlsx
+SMD Report.xlsx
+FaultReport.xlsx
+QV Report.xlsx
+ICT Report.xlsx
+کارایی پرسنل*.xlsx
+اطلاعات جامع کیفیت حین تولید*.xlsx
