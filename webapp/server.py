@@ -916,4 +916,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (STATIC / "index.html").read_text(encoding="utf-8")
+    # HTML همیشه تازه بیاید تا کش مرورگر نسخهٔ قدیمی را نگه ندارد
+    return Response((STATIC / "index.html").read_text(encoding="utf-8"),
+                    media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-cache, must-revalidate"})

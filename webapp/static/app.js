@@ -1,6 +1,12 @@
 /* ═══════════════ داشبورد نمره کیفی — فرانت‌اند (Vanilla JS + Chart.js) ═══════════════ */
 'use strict';
 
+/* HTML قدیمیِ کش‌شده در مرورگر → یک‌بار با cache-buster سخت رفرش کن */
+if (!document.getElementById('login-root') || !document.getElementById('app-root')) {
+  if (!/[?&]r=/.test(location.search))
+    location.replace(location.pathname + '?r=' + Date.now());
+}
+
 /* ─────────── ابزارها ─────────── */
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
