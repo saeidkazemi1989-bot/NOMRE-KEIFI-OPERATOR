@@ -48,6 +48,20 @@ COOKIE = "nk_session"
 
 app = FastAPI(title="داشبورد نمره کیفی", version=APP_VERSION)
 
+
+@app.middleware("http")
+async def _never_cache_stale(request: Request, call_next):
+    """HTML و فایل‌های استاتیک همیشه دوباره از سرور چک شوند.
+
+    علت: مرورگرِ برخی کاربران CSS قدیمی/خراب را در کش نگه داشته بود و صفحه
+    بدون قالب می‌آمد. با این هدر، مرورگر هر بار نسخهٔ تازه را می‌گیرد.
+    """
+    resp = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/static"):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
 # ---------------------------------------------------------------------------
 # وضعیت سراسری
 # ---------------------------------------------------------------------------
